@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Paul <abonnementspaul (at) gmail.com>
 //
@@ -14,15 +13,17 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
+#![allow(dead_code)]
+
 use crate::steam_client::steam_app_list_vtable::ISteamAppList;
 use crate::steam_client::steamworks_types::AppId_t;
 use crate::steam_client::wrapper_types::SteamClientError;
 use std::ffi::CStr;
 use std::os::raw::{c_char, c_int};
-use std::sync::Arc;
+use std::rc::Rc;
 
 pub struct SteamAppList {
-    inner: Arc<SteamAppListInner>,
+    inner: Rc<SteamAppListInner>,
 }
 
 struct SteamAppListInner {
@@ -32,7 +33,7 @@ struct SteamAppListInner {
 impl SteamAppList {
     pub unsafe fn from_raw(ptr: *mut ISteamAppList) -> Self {
         Self {
-            inner: Arc::new(SteamAppListInner { ptr }),
+            inner: Rc::new(SteamAppListInner { ptr }),
         }
     }
 

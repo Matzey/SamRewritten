@@ -14,6 +14,7 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 use crate::dev_println;
+use crate::utils::inherit::keep_private;
 use interprocess::unnamed_pipe::{Recver, Sender};
 use std::cell::Cell;
 use std::env;
@@ -74,33 +75,27 @@ pub fn parse_cli_arguments() -> CliArguments {
                     continue;
                 }
 
-                #[cfg(target_os = "linux")]
                 if key == "--tx" {
-                    let raw_handle = value.parse::<i32>().expect("Invalid value for --tx");
-                    args.tx = Some(Sender::from_raw_fd(raw_handle));
+                    args.tx = Some(cfg_select! {
+                        target_os = "linux" => Sender::from_raw_fd(
+                            value.parse::<i32>().expect("Invalid value for --tx"),
+                        ),
+                        target_os = "windows" => Sender::from_raw_handle(
+                            value.parse::<usize>().expect("Invalid value for --tx") as RawHandle,
+                        ),
+                    });
                     continue;
                 }
 
-                #[cfg(target_os = "windows")]
-                if key == "--tx" {
-                    let raw_handle =
-                        value.parse::<usize>().expect("Invalid value for --tx") as RawHandle;
-                    args.tx = Some(Sender::from_raw_handle(raw_handle));
-                    continue;
-                }
-
-                #[cfg(target_os = "linux")]
                 if key == "--rx" {
-                    let raw_handle = value.parse::<i32>().expect("Invalid value for --rx");
-                    args.rx = Some(Recver::from_raw_fd(raw_handle));
-                    continue;
-                }
-
-                #[cfg(target_os = "windows")]
-                if key == "--rx" {
-                    let raw_handle =
-                        value.parse::<usize>().expect("Invalid value for --rx") as RawHandle;
-                    args.rx = Some(Recver::from_raw_handle(raw_handle));
+                    args.rx = Some(cfg_select! {
+                        target_os = "linux" => Recver::from_raw_fd(
+                            value.parse::<i32>().expect("Invalid value for --rx"),
+                        ),
+                        target_os = "windows" => Recver::from_raw_handle(
+                            value.parse::<usize>().expect("Invalid value for --rx") as RawHandle,
+                        ),
+                    });
                     continue;
                 }
             },
@@ -112,8 +107,17 @@ pub fn parse_cli_arguments() -> CliArguments {
         exit(1);
     }
 
+    // Inheritable so we could receive them; our own children have no use for them.
+    if let Some(tx) = &args.tx {
+        keep_private(tx);
+    }
+    if let Some(rx) = &args.rx {
+        keep_private(rx);
+    }
+
     dev_println!(
-        "[PID {}] New process launched with arguments: {:?}",
+        "PROC",
+        "New process {} launched with arguments: {:?}",
         std::process::id(),
         args
     );
@@ -121,7 +125,7 @@ pub fn parse_cli_arguments() -> CliArguments {
     args
 }
 
-#[cfg(not(feature = "cli"))]
+#[cfg(feature = "gui")]
 pub fn parse_gui_arguments(cmd_line: &gtk::gio::ApplicationCommandLine) -> GuiArguments {
     use gtk::prelude::ApplicationCommandLineExt;
 

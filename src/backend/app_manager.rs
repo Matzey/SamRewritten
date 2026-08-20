@@ -15,14 +15,16 @@
 
 use crate::backend::connected_steam::ConnectedSteam;
 use crate::backend::key_value::{KeyValue, KeyValueData};
+use crate::backend::local_stats::schema_languages;
 use crate::backend::stat_definitions::{
     AchievementDefinition, AchievementInfo, BaseStatDefinition, FloatStatDefinition, FloatStatInfo,
     IntStatInfo, IntegerStatDefinition, StatDefinition, StatInfo,
 };
 use crate::backend::types::UserStatType;
+use crate::backend::user_unlock_times::{self, AchievementUnlock};
 use crate::dev_println;
 use crate::steam_client::steamworks_types::{
-    AppId_t, EResult, GlobalAchievementPercentagesReady_t, UserStatsReceived_t,
+    AppId_t, CSteamID, EResult, GlobalAchievementPercentagesReady_t, UserStatsReceived_t,
 };
 use crate::steam_client::wrapper_types::SteamCallbackId;
 use crate::utils::ipc_types::SamError;
@@ -33,12 +35,22 @@ use std::time::UNIX_EPOCH;
 pub struct AppManager {
     app_id: AppId_t,
     connected_steam: ConnectedSteam,
-    definitions_loaded: bool,
+    /// Parsed language, so a change re-parses instead of serving stale names.
+    loaded_language: Option<String>,
     user_stats_received: bool,
     achievement_definitions: Vec<AchievementDefinition>,
     stat_definitions: Vec<StatDefinition>,
 }
 
+pub struct StatState<T> {
+    pub min: T,
+    pub max: T,
+    pub increment_only: bool,
+    pub default: T,
+    pub current: Option<T>,
+}
+
+#[cfg(any(debug_assertions, test))]
 fn adler32(data: &[u8]) -> u32 {
     let mut a: u32 = 1;
     let mut b: u32 = 0;
@@ -59,7 +71,7 @@ impl AppManager {
 
         #[cfg(feature = "cli")]
         let silent = false;
-        #[cfg(not(feature = "cli"))]
+        #[cfg(feature = "gui")]
         let silent = true;
 
         let connected_steam = match ConnectedSteam::new(silent) {
@@ -72,7 +84,7 @@ impl AppManager {
         Ok(Self {
             app_id,
             connected_steam,
-            definitions_loaded: false,
+            loaded_language: None,
             user_stats_received: false,
             achievement_definitions: vec![],
             stat_definitions: vec![],
@@ -81,6 +93,17 @@ impl AppManager {
 
     fn request_current_stats(&mut self) -> Result<(), SamError> {
         if self.user_stats_received {
+            return Ok(());
+        }
+
+        // Offline (or backend unreachable): Steam never services the
+        // UserStatsReceived callback, so waiting would just stall for the full
+        // timeout. Skip it and fall back to the on-disk stats cache so the app
+        // still loads. Treat a failed BLoggedOn check as "assume online".
+        if self.connected_steam.user.b_logged_on() == Ok(false) {
+            eprintln!(
+                "[APP MANAGER] Steam is offline; loading from cached stats without a live request"
+            );
             return Ok(());
         }
 
@@ -93,10 +116,34 @@ impl AppManager {
         };
 
         dev_println!(
-            "[APP SERVER] Requesting current stats for current user: {:?}",
+            "APPSRV",
+            "Requesting current stats for current user: {:?}",
             steam_id
         );
 
+        // A timeout here is non-fatal: proceed with whatever stats Steam has
+        // cached rather than failing the whole load.
+        match self.wait_for_user_stats(steam_id) {
+            Ok(EResult::k_EResultOK) => self.user_stats_received = true,
+            Ok(result) => {
+                eprintln!(
+                    "[APP MANAGER] RequestCurrentStats returned {result:?}; continuing with cached stats"
+                )
+            }
+            Err(SamError::Timeout) => {
+                eprintln!(
+                    "[APP MANAGER] RequestCurrentStats timed out; continuing with cached stats"
+                )
+            }
+            Err(e) => return Err(e),
+        }
+        Ok(())
+    }
+
+    /// Request stats for `steam_id` (current user or any other) and block until
+    /// Steam services the `UserStatsReceived_t` callback, returning its result
+    /// code. Shared by the current-user path and the other-user lookups.
+    fn wait_for_user_stats(&self, steam_id: CSteamID) -> Result<EResult, SamError> {
         let callback_handle = match self.connected_steam.user_stats.request_user_stats(steam_id) {
             Ok(callback_handle) => callback_handle,
             Err(e) => {
@@ -105,8 +152,10 @@ impl AppManager {
             }
         };
 
-        // Try for 10 seconds at 60 fps
-        for _ in 0..600 {
+        // Try for 30 seconds at ~60 fps. Bulk operations spawn many workers
+        // that all queue user-stats requests through Steam's single IPC, so a
+        // single request can wait a while before Steam services it.
+        for _ in 0..1800 {
             let completed = match self
                 .connected_steam
                 .utils
@@ -140,27 +189,127 @@ impl AppManager {
                     }
                 };
 
-                dev_println!("[APP SERVER] User stats received callback result: {result:?}");
-
-                if result.m_eResult == EResult::k_EResultOK {
-                    self.user_stats_received = true;
-                }
-
-                return Ok(());
+                dev_println!("APPSRV", "User stats received callback result: {result:?}");
+                return Ok(result.m_eResult);
             }
 
             std::thread::sleep(std::time::Duration::from_millis(17));
         }
 
-        eprintln!("[APP MANAGER] Requesting user stats for current user timed out");
-        Err(SamError::UnknownError)
+        eprintln!("[APP MANAGER] Requesting user stats timed out");
+        Err(SamError::Timeout)
+    }
+
+    /// Resolve a `friend` string — either a SteamID64 or a persona name from the
+    /// current user's friends list — then read their unlock times for this app.
+    pub fn fetch_friend_unlock_times(
+        &mut self,
+        friend: &str,
+    ) -> Result<Vec<AchievementUnlock>, SamError> {
+        let friend = friend.trim();
+        // A bare SteamID64 is used directly; anything else is a persona name
+        // matched against the live friends list.
+        let steam_id64 = match friend.parse::<u64>() {
+            Ok(id) if id >= user_unlock_times::STEAMID64_BASE => id,
+            _ => user_unlock_times::find_friend_steamid64(&self.connected_steam.friends, friend)
+                .ok_or_else(|| {
+                    eprintln!("[APP MANAGER] Friend '{friend}' not found in friends list");
+                    SamError::UnknownError
+                })?,
+        };
+        self.fetch_user_unlock_times(steam_id64)
+    }
+
+    /// Count a user's achieved vs total achievements for this app, reusing the
+    /// same resolution `fetch_user_unlock_times` does (local cache or live API).
+    /// Returns `(achieved, total)`; a private profile surfaces as `ProfilePrivate`.
+    pub fn fetch_user_achievement_count(
+        &mut self,
+        steam_id64: u64,
+    ) -> Result<(u32, u32), SamError> {
+        let list = self.fetch_user_unlock_times(steam_id64)?;
+        let achieved = list.iter().filter(|a| a.achieved).count() as u32;
+        Ok((achieved, list.len() as u32))
+    }
+
+    /// Fetch another user's achievement unlock times for this app. Steam only
+    /// writes an on-disk stats cache for accounts that have signed in on this
+    /// machine, so locally-cached accounts get a single bulk parse while remote
+    /// friends fall back to the per-user API (names from one bulk schema parse).
+    pub fn fetch_user_unlock_times(
+        &mut self,
+        steam_id64: u64,
+    ) -> Result<Vec<AchievementUnlock>, SamError> {
+        let account_id = user_unlock_times::account_id(steam_id64);
+        let steam_id = CSteamID {
+            m_steamid: steam_id64,
+        };
+
+        // A locally-cached account (signed in on this machine) has its stats on
+        // disk, so bulk-parse those directly — no live request, which also avoids
+        // a spurious timeout masking data we already hold.
+        let user_path = user_unlock_times::user_stats_file(account_id, self.app_id)?;
+        if user_path.exists() {
+            return user_unlock_times::read_unlock_times(account_id, self.app_id);
+        }
+
+        // No local cache: depend on the live request, so a non-OK result means
+        // the target's game details / achievements are private.
+        let result = self.wait_for_user_stats(steam_id)?;
+        if result != EResult::k_EResultOK {
+            eprintln!("[APP MANAGER] RequestUserStats for {steam_id64} returned {result:?}");
+            return Err(SamError::ProfilePrivate);
+        }
+
+        let names = user_unlock_times::read_schema_achievements(self.app_id)?;
+        let mut out = Vec::with_capacity(names.len());
+        for (api_name, display_name) in names {
+            let (achieved, unlock_time) = self
+                .connected_steam
+                .user_stats
+                .get_user_achievement_and_unlock_time(steam_id, &api_name)
+                .unwrap_or((false, 0));
+            out.push(AchievementUnlock {
+                api_name,
+                display_name,
+                achieved,
+                unlock_time: if achieved && unlock_time > 0 {
+                    Some(unlock_time)
+                } else {
+                    None
+                },
+            });
+        }
+        Ok(out)
+    }
+
+    fn ensure_definitions(&mut self, language: &str) -> Result<(), SamError> {
+        if self.loaded_language.as_deref() != Some(language) {
+            self.load_definitions(language)?;
+        }
+        Ok(())
+    }
+
+    /// Schemas disagree on how they spell a language (`LATAM` vs `latam`), so the
+    /// global pick is matched loosely and answered with this schema's own spelling.
+    /// A language this app lacks falls back to the game's, not to english.
+    fn resolve_language(&self, language: &str, schema: &KeyValue) -> String {
+        if !language.is_empty()
+            && let Some(offered) = schema_languages(schema)
+                .into_iter()
+                .find(|l| l.eq_ignore_ascii_case(language))
+        {
+            return offered;
+        }
+        self.connected_steam.apps.get_current_game_language()
     }
 
     // Reference: https://github.com/gibbed/SteamAchievementManager/blob/master/SAM.Game/Manager.cs
-    pub fn load_definitions(&mut self) -> Result<(), SamError> {
+    /// `language` is a Steam schema language name; empty means the game's own.
+    pub fn load_definitions(&mut self, language: &str) -> Result<(), SamError> {
         self.request_current_stats()?;
         let steam_locator_lock = SteamLocator::global();
-        let mut steam_locator = steam_locator_lock.write().unwrap();
+        let steam_locator = steam_locator_lock.read().unwrap();
 
         let bin_file = match steam_locator.get_user_game_stats_schema(&self.app_id) {
             Ok(bin_file) => bin_file,
@@ -175,13 +324,14 @@ impl AppManager {
             match std::fs::read(&bin_file) {
                 Ok(bytes) => {
                     dev_println!(
-                        "[APP MANAGER] Loading user game stats file {} (Checksum: {:08x})",
+                        "APPMAN",
+                        "Loading user game stats file {} (Checksum: {:08x})",
                         bin_file.display(),
                         adler32(&bytes)
                     );
                 }
                 Err(e) => {
-                    dev_println!("[APP MANAGER] Error loading user game stats file: {}", e);
+                    dev_println!("APPMAN", "Error loading user game stats file: {}", e);
                 }
             };
         }
@@ -198,7 +348,11 @@ impl AppManager {
             }
         };
 
-        let current_language = self.connected_steam.apps.get_current_game_language();
+        let current_language = self.resolve_language(language, &kv);
+        dev_println!(
+            "APPMAN",
+            "Reading schema in {current_language:?} (asked for {language:?})"
+        );
         let stats = kv.get(&self.app_id.to_string());
         let stats = stats.get("stats");
 
@@ -214,10 +368,10 @@ impl AppManager {
 
             // Schema in the new format?
             let type_node = stat.get("type");
-            if let KeyValueData::String(ref type_str) = type_node.data {
-                if let Ok(parsed) = type_str.parse::<UserStatType>() {
-                    type_ = parsed;
-                }
+            if let KeyValueData::String(ref type_str) = type_node.data
+                && let Ok(parsed) = type_str.parse::<UserStatType>()
+            {
+                type_ = parsed;
             }
 
             // Schema in the old format?
@@ -230,8 +384,7 @@ impl AppManager {
                     type_node.as_i32(0)
                 };
 
-                type_ = UserStatType::try_from(raw_type as u8)
-                    .unwrap_or_else(|_| UserStatType::Invalid);
+                type_ = UserStatType::try_from(raw_type as u8).unwrap_or(UserStatType::Invalid);
             }
 
             match type_ {
@@ -292,7 +445,7 @@ impl AppManager {
                         }
 
                         if !bits.1.valid || bits.1.children.is_empty() {
-                            dev_println!("[APP MANAGER] Invalid achievements bits.1: {}", bits.1);
+                            dev_println!("APPMAN", "Invalid achievements bits.1: {:?}", bits.1);
                             continue;
                         }
 
@@ -327,7 +480,7 @@ impl AppManager {
 
         self.stat_definitions = stat_definitions;
         self.achievement_definitions = achievement_definitions;
-        self.definitions_loaded = true;
+        self.loaded_language = Some(language.to_owned());
 
         Ok(())
     }
@@ -336,6 +489,7 @@ impl AppManager {
     pub fn get_achievements(
         &mut self,
         with_global_achieved: bool,
+        language: &str,
     ) -> Result<Vec<AchievementInfo>, SamError> {
         let mut global_stats_fetched = EResult::k_EResultFail;
         if with_global_achieved {
@@ -363,7 +517,8 @@ impl AppManager {
                         .map_err(|_| SamError::UnknownError)?;
                     global_stats_fetched = result.m_eResult;
                     dev_println!(
-                        "[APP SERVER] Global achievement percentages callback result: {result:?}"
+                        "APPSRV",
+                        "Global achievement percentages callback result: {result:?}"
                     );
                     break;
                 }
@@ -374,13 +529,11 @@ impl AppManager {
 
         let mut achievement_infos: Vec<AchievementInfo> = vec![];
 
-        if !self.definitions_loaded {
-            self.load_definitions()?;
-        }
+        self.ensure_definitions(language)?;
 
         for def in self.achievement_definitions.iter() {
             if def.id.is_empty() {
-                dev_println!("[APP MANAGER] Achievement definition ID is empty:");
+                dev_println!("APPMAN", "Achievement definition ID is empty:");
                 dev_println!("{def:?}");
                 continue;
             }
@@ -404,7 +557,8 @@ impl AppManager {
                             Ok(percent) => Some(percent),
                             Err(_) => {
                                 dev_println!(
-                                    "[APP SERVER] Failed to get achievement percent for achievement: {def_id}"
+                                    "APPSRV",
+                                    "Failed to get achievement percent for achievement: {def_id}"
                                 );
                                 None
                             }
@@ -420,21 +574,22 @@ impl AppManager {
                         } else {
                             None
                         },
-                        icon_normal: def.clone().icon_normal,
+                        icon_normal: def.icon_normal.clone(),
                         icon_locked: if def.icon_locked.is_empty() {
-                            def.clone().icon_normal
+                            def.icon_normal.clone()
                         } else {
-                            def.clone().icon_locked
+                            def.icon_locked.clone()
                         },
-                        permission: def.clone().permission,
-                        name: def.clone().name,
-                        description: def.clone().description,
+                        permission: def.permission,
+                        name: def.name.clone(),
+                        description: def.description.clone(),
                         global_achieved_percent,
                     });
                 }
                 Err(_) => {
                     dev_println!(
-                        "[APP SERVER] Failed to get achievement info for achievement: {def_id}"
+                        "APPSRV",
+                        "Failed to get achievement info for achievement: {def_id}"
                     );
                     continue;
                 }
@@ -442,7 +597,8 @@ impl AppManager {
         }
 
         dev_println!(
-            "[APP MANAGER] Loaded {} achievement definitions for {} achievements for app {}",
+            "APPMAN",
+            "Loaded {} achievement definitions for {} achievements for app {}",
             self.achievement_definitions.len(),
             achievement_infos.len(),
             self.app_id
@@ -452,12 +608,10 @@ impl AppManager {
     }
 
     // Reference: https://github.com/gibbed/SteamAchievementManager/blob/master/SAM.Game/Manager.cs#L519
-    pub fn get_statistics(&mut self) -> Result<Vec<StatInfo>, SamError> {
+    pub fn get_statistics(&mut self, language: &str) -> Result<Vec<StatInfo>, SamError> {
         let mut statistics_info: Vec<StatInfo> = vec![];
 
-        if !self.definitions_loaded {
-            self.load_definitions()?;
-        }
+        self.ensure_definitions(language)?;
 
         for stat in self.stat_definitions.iter() {
             match stat {
@@ -474,7 +628,8 @@ impl AppManager {
                         Ok(value) => {
                             if value.is_nan() {
                                 dev_println!(
-                                    "[APP MANAGER] Converting NAN stat float value to 0: {}",
+                                    "APPMAN",
+                                    "Converting NAN stat float value to 0: {}",
                                     &definition.base.id
                                 );
                                 0f32
@@ -485,7 +640,8 @@ impl AppManager {
                         Err(_) => {
                             let stat_id = definition.base.id.to_string();
                             dev_println!(
-                                "[APP SERVER] Failed to get float stat info for stat: {stat_id}"
+                                "APPSRV",
+                                "Failed to get float stat info for stat: {stat_id}"
                             );
                             continue;
                         }
@@ -499,6 +655,8 @@ impl AppManager {
                         original_value: stat_value,
                         is_increment_only: definition.increment_only,
                         permission: definition.base.permission,
+                        min_value: definition.min_value,
+                        max_value: definition.max_value,
                     }));
                 }
 
@@ -516,7 +674,8 @@ impl AppManager {
                         Err(_) => {
                             let stat_id = definition.base.id.to_string();
                             dev_println!(
-                                "[APP SERVER] Failed to get int stat info for stat: {stat_id}"
+                                "APPSRV",
+                                "Failed to get int stat info for stat: {stat_id}"
                             );
                             continue;
                         }
@@ -530,6 +689,8 @@ impl AppManager {
                         original_value: stat_value,
                         is_increment_only: definition.increment_only,
                         permission: definition.base.permission,
+                        min_value: definition.min_value,
+                        max_value: definition.max_value,
                     }));
                 }
             };
@@ -583,16 +744,61 @@ impl AppManager {
         }
     }
 
-    pub fn store_stats_and_achievements(&self) -> Result<(), SamError> {
+    /// `Ok(false)` is Steam accepting the call and declining to store. Nothing
+    /// set before this point is committed until it returns true, so callers
+    /// file history entries and report success on the answer.
+    pub fn store_stats_and_achievements(&self) -> Result<bool, SamError> {
         self.connected_steam
             .user_stats
             .store_stats()
-            .map_err(|_| SamError::StatStoreFailed)?;
-        Ok(())
+            .map_err(|_| SamError::StatStoreFailed)
     }
 
-    pub fn unlock_all_achievements(&mut self) -> Result<(), SamError> {
-        let achievements = self.get_achievements(false)?;
+    pub fn read_int_stat_state(&self, id: &str) -> StatState<i32> {
+        let (min, max, increment_only, default) = self
+            .stat_definitions
+            .iter()
+            .find_map(|d| match d {
+                StatDefinition::Integer(def) if def.base.id == id => Some(def),
+                _ => None,
+            })
+            .map(|d| (d.min_value, d.max_value, d.increment_only, d.default_value))
+            .unwrap_or((i32::MIN, i32::MAX, false, 0));
+        let current = self.connected_steam.user_stats.get_stat_i32(id).ok();
+        StatState {
+            min,
+            max,
+            increment_only,
+            default,
+            current,
+        }
+    }
+
+    pub fn read_float_stat_state(&self, id: &str) -> StatState<f32> {
+        let (min, max, increment_only, default) = self
+            .stat_definitions
+            .iter()
+            .find_map(|d| match d {
+                StatDefinition::Float(def) if def.base.id == id => Some(def),
+                _ => None,
+            })
+            .map(|d| (d.min_value, d.max_value, d.increment_only, d.default_value))
+            .unwrap_or((f32::MIN, f32::MAX, false, 0.0));
+        let current = self.connected_steam.user_stats.get_stat_float(id).ok();
+        StatState {
+            min,
+            max,
+            increment_only,
+            default,
+            current,
+        }
+    }
+
+    pub fn unlock_all_achievements(&mut self) -> Result<bool, SamError> {
+        // Only ids and flags are used here, so reuse whatever is already parsed
+        // rather than forcing a re-parse in another language.
+        let language = self.loaded_language.clone().unwrap_or_default();
+        let achievements = self.get_achievements(false, &language)?;
         let mut has_failures = false;
         for achievement in achievements {
             if achievement.is_achieved {
@@ -619,7 +825,8 @@ impl AppManager {
             }
         }
 
-        self.connected_steam
+        let stored = self
+            .connected_steam
             .user_stats
             .store_stats()
             .map_err(|_| SamError::StatStoreFailed)?;
@@ -627,7 +834,7 @@ impl AppManager {
         if has_failures {
             Err(SamError::LockUnlockAchievementFailed)
         } else {
-            Ok(())
+            Ok(stored)
         }
     }
 
@@ -704,6 +911,6 @@ mod tests {
 
     #[test]
     fn test_adler32() {
-        println!("Adler null: {:08x}", adler32(&vec![]));
+        println!("Adler null: {:08x}", adler32(&[]));
     }
 }

@@ -27,7 +27,7 @@ mod tests {
         let mut app_manager =
             AppManager::new_connected(206690).expect("Failed to create app manager");
         let achievements = app_manager
-            .get_achievements(true)
+            .get_achievements(true, "")
             .expect("Failed to get achievements");
         println!("{achievements:?}")
     }
@@ -35,7 +35,7 @@ mod tests {
     #[test]
     fn get_stats_no_message() {
         let mut app_manager = AppManager::new_connected(480).expect("Failed to create app manager");
-        let stats = app_manager.get_statistics().expect("Failed to get stats");
+        let stats = app_manager.get_statistics("").expect("Failed to get stats");
         println!("{stats:?}")
     }
 
@@ -50,7 +50,13 @@ mod tests {
 
     #[test]
     fn brute_force_app001_keys() {
-        // Find others on your own with the Steam command app_info_print
+        // ISteamApps001::GetAppData does not read a file in this process. It is
+        // an IPC shim: the call is marshalled over the Steam pipe to the running
+        // Steam client, which answers from its in-memory appinfo (the `common`
+        // section of each app). That data is backed on disk by, and refreshed
+        // into, appcache/appinfo.vdf (binary KV, v29: header + string table),
+        // and kept current from Valve's servers. So GetAppData needs Steam
+        // running; parsing appinfo.vdf directly is the offline equivalent.
 
         let connected_steam = ConnectedSteam::new(true).expect("Failed to create connected steam");
         let try_force = |key: &str| {

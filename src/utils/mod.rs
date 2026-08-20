@@ -13,10 +13,19 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
+#[cfg(feature = "gui")]
+pub mod action_journal;
 pub mod app_paths;
 pub mod arguments;
 pub mod bidir_child;
 pub mod dev_println;
+pub mod export_file;
 pub mod format;
+pub mod inherit;
+pub mod ipc_client;
 pub mod ipc_types;
+#[cfg(all(unix, feature = "gui"))]
+pub mod snap;
 pub mod steam_locator;
+#[cfg(target_os = "linux")]
+pub mod steam_ns;

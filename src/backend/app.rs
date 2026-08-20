@@ -14,259 +14,138 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 use crate::backend::app_manager::AppManager;
-use crate::backend::stat_definitions::{AchievementInfo, StatInfo};
+use crate::backend::progress_io::{apply_app_export, collect_app_export};
 use crate::dev_println;
 use crate::steam_client::steamworks_types::AppId_t;
-use crate::utils::ipc_types::{SamError, SamSerializable, SteamCommand, SteamResponse};
+use crate::utils::ipc_types::{SamError, SteamCommand, SteamResponse, read_message, write_message};
 use interprocess::unnamed_pipe::{Recver, Sender};
-use std::io::Write;
+use serde::Serialize;
+
+fn send_response<T: Serialize>(tx: &mut Sender, resp: &SteamResponse<T>) {
+    write_message(tx, resp).expect("[APP SERVER] Failed to send response");
+}
+
+/// Guard `app_id_param == expected`, then run `f` and send its `Result` as a
+/// `SteamResponse`. Centralizes the four-step pattern (check id, call, wrap,
+/// send) the per-command arms used to repeat.
+fn dispatch<T: Serialize>(
+    tx: &mut Sender,
+    app_id_param: u32,
+    expected: u32,
+    f: impl FnOnce() -> Result<T, SamError>,
+) {
+    if app_id_param != expected {
+        dev_println!("APPSRV", "App ID mismatch: {app_id_param} != {expected}");
+        send_response::<()>(tx, &SteamResponse::Error(SamError::AppMismatchError));
+        return;
+    }
+    let result = f();
+    if let Err(e) = &result {
+        dev_println!("APPSRV", "Command failed: {e}");
+    }
+    send_response(tx, &SteamResponse::<T>::from(result));
+}
 
 pub fn app(app_id: AppId_t, parent_tx: &mut Sender, parent_rx: &mut Recver) -> u8 {
     let mut app_manager = AppManager::new_connected(app_id);
 
     #[cfg(debug_assertions)]
     if app_manager.as_ref().is_err() {
-        dev_println!("[APP SERVER] Failed to connect to Steam");
+        dev_println!("APPSRV", "Failed to connect to Steam");
     }
 
     loop {
-        dev_println!("[APP SERVER] Main loop...");
+        dev_println!("APPSRV", "Main loop...");
 
-        let command =
-            SteamCommand::from_recver(parent_rx).expect("[APP SERVER] No message from pipe");
+        let command: SteamCommand = match read_message(parent_rx) {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("[APP SERVER] Parent pipe error: {e}. Shutting down");
+                return 1;
+            }
+        };
+
+        match &command {
+            SteamCommand::Shutdown => {
+                send_response(parent_tx, &SteamResponse::Success(true));
+                break;
+            }
+            SteamCommand::Status => {
+                let resp: SteamResponse<bool> = if app_manager.is_ok() {
+                    SteamResponse::Success(true)
+                } else {
+                    SteamResponse::Error(SamError::SteamConnectionFailed)
+                };
+                send_response(parent_tx, &resp);
+                continue;
+            }
+            _ => {}
+        }
 
         if app_manager.as_ref().is_err() {
-            let response: SteamResponse<()> = SteamResponse::Error(SamError::SteamConnectionFailed);
-            let response = response.sam_serialize();
-            parent_tx
-                .write_all(&response)
-                .expect("[APP SERVER] Failed to send response");
+            send_response::<()>(
+                parent_tx,
+                &SteamResponse::Error(SamError::SteamConnectionFailed),
+            );
             continue;
         }
 
-        let app_manager = app_manager.as_mut().unwrap();
+        let am = app_manager.as_mut().unwrap();
 
         match command {
-            SteamCommand::Status => {
-                let response = SteamResponse::Success(true).sam_serialize();
-                parent_tx
-                    .write_all(&response)
-                    .expect("[APP SERVER] Failed to send response");
+            SteamCommand::GetAchievements(id, language) => dispatch(parent_tx, id, app_id, || {
+                am.get_achievements(true, &language)
+            }),
+            SteamCommand::GetStats(id, language) => {
+                dispatch(parent_tx, id, app_id, || am.get_statistics(&language))
             }
-
-            SteamCommand::Shutdown => {
-                let response = SteamResponse::Success(true).sam_serialize();
-                parent_tx
-                    .write_all(&response)
-                    .expect("[APP SERVER] Failed to send response");
-                break;
+            SteamCommand::SetAchievement(id, unlocked, ach_id, store) => {
+                dispatch(parent_tx, id, app_id, || {
+                    am.set_achievement(&ach_id, unlocked, store)
+                })
             }
-
-            SteamCommand::GetAchievements(app_id_param) => {
-                if app_id_param != app_id {
-                    dev_println!("[APP SERVER] App ID mismatch: {app_id_param} != {app_id}");
-                    let response =
-                        SteamResponse::<()>::Error(SamError::AppMismatchError).sam_serialize();
-                    parent_tx
-                        .write_all(&response)
-                        .expect("[APP SERVER] Failed to send response");
-                    continue;
-                }
-
-                let response = match app_manager.get_achievements(true) {
-                    Ok(achievements) => SteamResponse::Success(achievements),
-                    Err(e) => SteamResponse::Error::<Vec<AchievementInfo>>(e),
-                };
-                let response = response.sam_serialize();
-
-                parent_tx
-                    .write_all(&response)
-                    .expect("[APP SERVER] Failed to send response");
+            SteamCommand::SetIntStat(id, stat_id, value) => {
+                dispatch(parent_tx, id, app_id, || am.set_stat_i32(&stat_id, value))
             }
-
-            SteamCommand::GetStats(app_id_param) => {
-                if app_id_param != app_id {
-                    dev_println!("[APP SERVER] App ID mismatch: {app_id_param} != {app_id}");
-                    let response =
-                        SteamResponse::<()>::Error(SamError::AppMismatchError).sam_serialize();
-                    parent_tx
-                        .write_all(&response)
-                        .expect("[APP SERVER] Failed to send response");
-                    continue;
-                }
-
-                let response = match app_manager.get_statistics() {
-                    Ok(statistics) => SteamResponse::Success(statistics),
-                    Err(e) => SteamResponse::Error::<Vec<StatInfo>>(e),
-                };
-                let response = response.sam_serialize();
-
-                parent_tx
-                    .write_all(&response)
-                    .expect("[APP SERVER] Failed to send response");
+            SteamCommand::SetFloatStat(id, stat_id, value) => {
+                dispatch(parent_tx, id, app_id, || am.set_stat_f32(&stat_id, value))
             }
-
-            SteamCommand::SetAchievement(app_id_param, unlocked, achievement_id, store) => {
-                if app_id_param != app_id {
-                    dev_println!("[APP SERVER] App ID mismatch: {app_id_param} != {app_id}");
-                    let response =
-                        SteamResponse::<()>::Error(SamError::AppMismatchError).sam_serialize();
-                    parent_tx
-                        .write_all(&response)
-                        .expect("[APP SERVER] Failed to send response");
-                    continue;
-                }
-
-                let response = match app_manager.set_achievement(&achievement_id, unlocked, store) {
-                    Ok(_) => SteamResponse::Success(true),
-                    Err(e) => {
-                        dev_println!("[APP SERVER] Error setting achievement: {e}");
-                        SteamResponse::Error::<bool>(e)
-                    }
-                };
-                let response = response.sam_serialize();
-
-                parent_tx
-                    .write_all(&response)
-                    .expect("[APP SERVER] Failed to send response");
+            SteamCommand::StoreStatsAndAchievements(id) => {
+                dispatch(parent_tx, id, app_id, || am.store_stats_and_achievements())
             }
-
-            SteamCommand::SetIntStat(app_id_param, stat_id, value) => {
-                if app_id_param != app_id {
-                    dev_println!("[APP SERVER] App ID mismatch: {app_id_param} != {app_id}");
-                    let response =
-                        SteamResponse::<()>::Error(SamError::AppMismatchError).sam_serialize();
-                    parent_tx
-                        .write_all(&response)
-                        .expect("[APP SERVER] Failed to send response");
-                    continue;
-                }
-
-                let response = match app_manager.set_stat_i32(&stat_id, value) {
-                    Ok(result) => SteamResponse::Success(result),
-                    Err(e) => {
-                        dev_println!("[APP SERVER] Error setting int stat: {e}");
-                        SteamResponse::Error::<bool>(e)
-                    }
-                };
-                let response = response.sam_serialize();
-
-                parent_tx
-                    .write_all(&response)
-                    .expect("[APP SERVER] Failed to send response");
+            SteamCommand::ResetStats(id, achievements_too) => {
+                dispatch(parent_tx, id, app_id, || {
+                    am.reset_all_stats(achievements_too)
+                })
             }
-
-            SteamCommand::SetFloatStat(app_id_param, stat_id, value) => {
-                if app_id_param != app_id {
-                    dev_println!("[APP SERVER] App ID mismatch: {app_id_param} != {app_id}");
-                    let response =
-                        SteamResponse::<()>::Error(SamError::AppMismatchError).sam_serialize();
-                    parent_tx
-                        .write_all(&response)
-                        .expect("[APP SERVER] Failed to send response");
-                    continue;
-                }
-
-                let response = match app_manager.set_stat_f32(&stat_id, value) {
-                    Ok(result) => SteamResponse::Success(result),
-                    Err(e) => {
-                        dev_println!("[APP SERVER] Error setting float stat: {e}");
-                        SteamResponse::Error::<bool>(e)
-                    }
-                };
-                let response = response.sam_serialize();
-
-                parent_tx
-                    .write_all(&response)
-                    .expect("[APP SERVER] Failed to send response");
+            SteamCommand::UnlockAllAchievements(id) => {
+                dispatch(parent_tx, id, app_id, || am.unlock_all_achievements())
             }
-
-            SteamCommand::StoreStatsAndAchievements(app_id_param) => {
-                if app_id_param != app_id {
-                    dev_println!("[APP SERVER] App ID mismatch: {app_id_param} != {app_id}");
-                    let response =
-                        SteamResponse::<()>::Error(SamError::AppMismatchError).sam_serialize();
-                    parent_tx
-                        .write_all(&response)
-                        .expect("[APP SERVER] Failed to send response");
-                    continue;
-                }
-
-                let response = match app_manager.store_stats_and_achievements() {
-                    Ok(_) => SteamResponse::Success(true),
-                    Err(e) => {
-                        dev_println!("[APP SERVER] Error storing stats and achievements: {e}");
-                        SteamResponse::Error::<bool>(e)
-                    }
-                };
-                let response = response.sam_serialize();
-
-                parent_tx
-                    .write_all(&response)
-                    .expect("[APP SERVER] Failed to send response");
+            SteamCommand::ExportAppProgress(id) => {
+                dispatch(parent_tx, id, app_id, || collect_app_export(am, app_id))
             }
-
-            SteamCommand::ResetStats(app_id_param, achievements_too) => {
-                if app_id_param != app_id {
-                    dev_println!("[APP SERVER] App ID mismatch: {app_id_param} != {app_id}");
-                    let response =
-                        SteamResponse::<()>::Error(SamError::AppMismatchError).sam_serialize();
-                    parent_tx
-                        .write_all(&response)
-                        .expect("[APP SERVER] Failed to send response");
-                    continue;
-                }
-
-                let response = match app_manager.reset_all_stats(achievements_too) {
-                    Ok(result) => SteamResponse::Success(result),
-                    Err(e) => {
-                        dev_println!("[APP SERVER] Error resetting stats: {e}");
-                        SteamResponse::Error::<bool>(e)
-                    }
-                };
-                let response = response.sam_serialize();
-
-                parent_tx
-                    .write_all(&response)
-                    .expect("[APP SERVER] Failed to send response");
+            SteamCommand::ImportAppProgress(id, payload) => dispatch(parent_tx, id, app_id, || {
+                Ok::<_, SamError>(apply_app_export(am, payload))
+            }),
+            SteamCommand::GetFriendUnlockTimes(id, friend) => {
+                dispatch(parent_tx, id, app_id, || {
+                    am.fetch_friend_unlock_times(&friend)
+                })
             }
-
-            SteamCommand::UnlockAllAchievements(app_id_param) => {
-                if app_id_param != app_id {
-                    dev_println!("[APP SERVER] App ID mismatch: {app_id_param} != {app_id}");
-                    let response =
-                        SteamResponse::<()>::Error(SamError::AppMismatchError).sam_serialize();
-                    parent_tx
-                        .write_all(&response)
-                        .expect("[APP SERVER] Failed to send response");
-                    continue;
-                }
-
-                let response = match app_manager.unlock_all_achievements() {
-                    Ok(_) => SteamResponse::Success(true),
-                    Err(e) => {
-                        dev_println!("[APP SERVER] Error unlocking all achievements: {e}");
-                        SteamResponse::Error::<bool>(e)
-                    }
-                };
-                let response = response.sam_serialize();
-
-                parent_tx
-                    .write_all(&response)
-                    .expect("[APP SERVER] Failed to send response");
+            SteamCommand::GetFriendAchievementCount(id, steam_id64) => {
+                dispatch(parent_tx, id, app_id, || {
+                    am.fetch_user_achievement_count(steam_id64)
+                })
             }
 
             _ => {
-                dev_println!("[APP SERVER] Received unknown command {command:?}");
-                let response = SteamResponse::<()>::Error(SamError::UnknownError).sam_serialize();
-                parent_tx
-                    .write_all(&response)
-                    .expect("[APP SERVER] Failed to send response");
+                dev_println!("APPSRV", "Received unknown command {command:?}");
+                send_response::<()>(parent_tx, &SteamResponse::Error(SamError::UnknownError));
             }
         }
     }
 
-    dev_println!("[APP SERVER] Exiting");
+    dev_println!("APPSRV", "Exiting");
 
     0
 }

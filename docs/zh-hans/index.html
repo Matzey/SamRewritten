@@ -1,0 +1,697 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+
+<title>SamRewritten | 适用于 Linux 和 Windows 的 Steam 成就管理器</title>
+<meta name="description" content="功能齐全的 Steam 成就管理器。解锁与重新锁定成就、编辑统计数据、定时解锁、复制好友的解锁时间、挂机（伪装游戏中）。免费、开源、持续维护。">
+<meta name="keywords" content="Steam 成就管理器, SAM, Linux Steam 成就, 解锁 Steam 成就, Steam 统计数据编辑器, SamRewritten, Steam 成就解锁工具, GTK, Rust, AppImage, AUR">
+<meta name="author" content="Paul Combal 及 SamRewritten 贡献者">
+<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">
+<meta name="theme-color" content="#0d0d12"><link rel="canonical" href="https://paulcombal.github.io/SamRewritten/zh-hans/">
+<link rel="alternate" hreflang="en" href="https://paulcombal.github.io/SamRewritten/">
+<link rel="alternate" hreflang="zh-Hans" href="https://paulcombal.github.io/SamRewritten/zh-hans/">
+<link rel="alternate" hreflang="zh-Hant" href="https://paulcombal.github.io/SamRewritten/zh-hant/">
+<link rel="alternate" hreflang="x-default" href="https://paulcombal.github.io/SamRewritten/">
+<link rel="icon" href="/SamRewritten/favicon.ico" sizes="any">
+<link rel="icon" type="image/png" href="/SamRewritten/icon_64.png">
+
+<!-- Open Graph -->
+<meta property="og:type" content="website">
+<meta property="og:title" content="SamRewritten | 适用于 Linux 和 Windows 的 Steam 成就管理器">
+<meta property="og:description" content="功能齐全的 Steam 成就管理器，支持 Linux 和 Windows。解锁与重新锁定成就、编辑游戏统计数据、定时解锁、复制好友的解锁时间、挂机（伪装游戏中）。免费、开源、持续维护。">
+<meta property="og:url" content="https://paulcombal.github.io/SamRewritten/zh-hans/">
+<meta property="og:image" content="https://paulcombal.github.io/SamRewritten/img/og-card.png">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="SamRewritten — 适用于 Linux 和 Windows 的 Steam 成就管理器，图为应用的游戏库界面。">
+<meta property="og:site_name" content="SamRewritten">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:locale:alternate" content="en">
+<meta property="og:locale:alternate" content="zh_TW">
+
+<!-- Twitter -->
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="SamRewritten | 适用于 Linux 和 Windows 的 Steam 成就管理器">
+<meta name="twitter:description" content="功能齐全的 Steam 成就管理器，支持 Linux 和 Windows。解锁与重新锁定成就、编辑游戏统计数据、定时解锁、复制好友的解锁时间、挂机（伪装游戏中）。免费、开源、持续维护。">
+<meta name="twitter:image" content="https://paulcombal.github.io/SamRewritten/img/og-card.png">
+<meta name="twitter:image:alt" content="SamRewritten — 适用于 Linux 和 Windows 的 Steam 成就管理器，图为应用的游戏库界面。">
+
+<!-- Structured data: site identity -->
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "WebSite",
+  "name": "SamRewritten",
+  "alternateName": "SamRewritten — Steam 成就管理器",
+  "url": "https://paulcombal.github.io/SamRewritten/zh-hans/",
+  "inLanguage": "zh-Hans",
+  "publisher": {
+    "@type": "Person",
+    "name": "Paul Combal",
+    "url": "https://github.com/PaulCombal"
+  }
+}
+</script>
+
+<!-- Structured data: the application -->
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "SamRewritten",
+  "alternateName": "Steam Achievement Manager Rewritten",
+  "applicationCategory": "UtilitiesApplication",
+  "operatingSystem": "Linux, Windows",
+  "description": "一款免费、开源的 Steam 成就管理器，支持 Linux 和 Windows。可解锁和重新锁定 Steam 成就、实时编辑游戏统计数据、定时解锁成就，以及挂机（伪装游戏中）。同时包含 GTK 图形界面和命令行工具。",
+  "url": "https://paulcombal.github.io/SamRewritten/zh-hans/",
+  "downloadUrl": "https://github.com/PaulCombal/SamRewritten/releases",
+  "softwareVersion": "1.5.0",
+  "license": "https://github.com/PaulCombal/SamRewritten/blob/master/LICENSE",
+  "image": [
+    "https://paulcombal.github.io/SamRewritten/img/og-card.png",
+    "https://paulcombal.github.io/SamRewritten/img/screenshot1.png",
+    "https://paulcombal.github.io/SamRewritten/img/icon_256.png"
+  ],
+  "screenshot": [
+    "https://paulcombal.github.io/SamRewritten/img/screenshot1.png",
+    "https://paulcombal.github.io/SamRewritten/img/screenshot2.png"
+  ],
+  "author": {
+    "@type": "Person",
+    "name": "Paul Combal"
+  },
+  "offers": {
+    "@type": "Offer",
+    "price": "0",
+    "priceCurrency": "USD"
+  }
+}
+</script>
+
+<!-- Structured data: FAQ (eligible for rich results & heavily used by LLMs) -->
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "SamRewritten 能在 Linux 上运行吗？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "可以。SamRewritten 提供 Linux AppImage，并已上架 Arch 用户仓库（samrewritten-git）。它支持 Snap 安装的 Steam、Ubuntu/Debian 多架构以及 .deb 安装，还支持使用 Steam 运行时的发行版，例如 Gentoo 和 Arch。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "什么是 Steam 成就管理器？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Steam 成就管理器（SAM）是一种工具，可让你在自己的 Steam 账户上解锁和重新锁定成就，并编辑游戏统计数据。SamRewritten 是一款现代化的开源 Steam 成就管理器，支持 Linux 和 Windows。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "SamRewritten 是免费和开源的吗？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "是的。SamRewritten 免费且开源，托管在 GitHub 上。它与 Valve Corporation 或 Microsoft 无任何关联。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "SamRewritten 支持 Flatpak 版的 Steam 吗？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "支持。SamRewritten 可与 Flatpak 版本的 Steam 配合使用。Snap 和 .deb 版本的 Steam 也同样受支持。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "SamRewritten 能显示我的 Steam 成就统计吗？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "可以。SamRewritten 提供针对整个游戏库的统计页面：拥有的游戏数、已解锁成就数、平均完成度、完美游戏数与总游戏时长，可切换年份的每日解锁活动热力图，平均完成度随时间变化的曲线图，以及对看起来异常的解锁高峰的审视。所有内容均在本地根据 Steam 早已保存在你磁盘上的成就记录计算得出。SamRewritten 还可以选择性地记录它自己所做的每一次改动，供你查看与撤销；该功能默认关闭。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "我可以通过命令行使用 SamRewritten 吗？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "可以。SamRewritten 包含一个无需 GTK 的命令行工具。它可以列出应用、成就和统计数据，批量锁定/解锁成就，编辑统计数据，以 JSON 格式导入/导出，以及挂机（伪装游戏中）。完整文档（英文）见 https://paulcombal.github.io/SamRewritten/cli.html"
+      }
+    }
+  ]
+}
+</script>
+
+<style>
+  :root {
+    --bg: #0d0d12;
+    --surface: #15151d;
+    --surface-2: #1b1b25;
+    --border: #25252f;
+    --border-soft: #1f1f29;
+    --text: #ededf2;
+    --muted: #9a9aab;
+    --accent: #7c93ff;
+    --accent-hover: #93a6ff;
+    --accent-soft: rgba(124, 147, 255, .14);
+    --btn: #4361ee;
+    --btn-hover: #5470f5;
+    --radius: 12px;
+    --shadow: 0 1px 2px rgba(0,0,0,.4), 0 8px 24px rgba(0,0,0,.25);
+    --maxw: 960px;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.65;
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { color: var(--accent-hover); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+  .wrap { max-width: var(--maxw); margin: 0 auto; padding: 0 24px; }
+
+  /* Nav */
+  .nav {
+    position: sticky; top: 0; z-index: 10;
+    background: rgba(13,13,18,.72);
+    backdrop-filter: saturate(160%) blur(12px);
+    -webkit-backdrop-filter: saturate(160%) blur(12px);
+    border-bottom: 1px solid var(--border-soft);
+  }
+  .nav .wrap { display: flex; align-items: center; gap: 16px; height: 60px; }
+  .nav .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; color: var(--text); letter-spacing: -.01em; }
+  .nav .brand img { width: 26px; height: 26px; }
+  .nav .links { margin-left: auto; display: flex; align-items: center; gap: 22px; }
+  .nav .links a:not(.btn) { color: var(--muted); font-size: .94rem; font-weight: 500; }
+  .nav .links a:not(.btn):hover { color: var(--text); }
+  .nav .links .btn { padding: 8px 16px; font-size: .9rem; }
+  @media (max-width: 600px) { .nav .links .nav-link { display: none; } }
+
+  /* Buttons */
+  .btn {
+    display: inline-flex; align-items: center; gap: 8px;
+    background: var(--btn); color: #fff;
+    padding: 12px 22px; border-radius: 10px;
+    font-weight: 600; font-size: 1rem; line-height: 1;
+    border: 1px solid transparent;
+    transition: transform .12s ease, background .12s ease, border-color .12s ease;
+  }
+  .btn:hover { background: var(--btn-hover); color: #fff; transform: translateY(-1px); }
+  .btn svg { width: 18px; height: 18px; }
+  .btn.secondary { background: transparent; color: var(--text); border-color: var(--border); }
+  .btn.secondary:hover { background: var(--surface-2); color: var(--text); border-color: #34344a; }
+  .snap-store { display: inline-flex; align-items: center; transition: transform .12s ease; }
+  .snap-store:hover { transform: translateY(-1px); }
+  .snap-store img { height: 44px; }
+
+  /* Hero */
+  .hero { position: relative; text-align: center; padding: 88px 0 64px; overflow: hidden; }
+  .hero::before {
+    content: ""; position: absolute; inset: 0; z-index: -1;
+    background:
+      radial-gradient(60% 70% at 50% -10%, var(--accent-soft), transparent 70%),
+      radial-gradient(40% 50% at 85% 10%, rgba(124,147,255,.06), transparent 70%);
+  }
+  .hero .logo { width: 104px; height: 104px; filter: drop-shadow(0 8px 28px rgba(124,147,255,.28)); }
+  .hero h1 { font-size: clamp(2.2rem, 6vw, 3.4rem); margin: 18px 0 10px; letter-spacing: -.03em; line-height: 1.05; }
+  .hero .tagline { font-size: clamp(1.05rem, 2.5vw, 1.3rem); color: var(--muted); margin: 0 auto 18px; max-width: 560px; }
+  .badges { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-bottom: 28px; }
+  .badge {
+    font-size: .82rem; font-weight: 500; color: var(--muted);
+    background: var(--surface); border: 1px solid var(--border);
+    padding: 5px 12px; border-radius: 999px;
+  }
+  .cta { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
+
+  /* Sections */
+  section.block { padding: 56px 0; }
+  [id] { scroll-margin-top: 76px; }
+  section.block + section.block { border-top: 1px solid var(--border-soft); }
+  h2 { font-size: clamp(1.5rem, 3vw, 1.9rem); margin: 0 0 8px; letter-spacing: -.02em; }
+  .lead { color: var(--muted); margin: 0 0 28px; }
+  .section-head { margin-bottom: 28px; }
+
+  /* Screenshots */
+  .shots { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+  .shots figure { margin: 0; }
+  .shots img {
+    width: 100%; height: auto; border-radius: var(--radius); border: 1px solid var(--border);
+    display: block; box-shadow: var(--shadow); transition: transform .2s ease;
+  }
+  .shots img { cursor: pointer; }
+  .shots figure:hover img { transform: translateY(-3px); }
+  .shots figcaption { color: var(--muted); font-size: .9rem; text-align: center; margin-top: 10px; }
+
+  /* Lightbox */
+  .lightbox {
+    position: fixed; inset: 0; z-index: 50;
+    display: flex; align-items: center; justify-content: center; padding: 32px;
+    background: rgba(6,6,10,.82); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+    opacity: 0; visibility: hidden; transition: opacity .2s ease, visibility .2s ease;
+    cursor: zoom-out;
+  }
+  .lightbox.open { opacity: 1; visibility: visible; }
+  .lightbox img {
+    max-width: 100%; max-height: 88vh; border-radius: var(--radius);
+    border: 1px solid var(--border); box-shadow: 0 20px 60px rgba(0,0,0,.5); cursor: default;
+  }
+  .lightbox .close {
+    position: absolute; top: 18px; right: 22px;
+    width: 40px; height: 40px; display: flex; align-items: center; justify-content: center;
+    background: var(--surface); color: var(--text);
+    border: 1px solid var(--border); border-radius: 10px; cursor: pointer;
+    font-size: 1.4rem; line-height: 1; transition: background .15s ease;
+  }
+  .lightbox .close:hover { background: var(--surface-2); }
+
+  /* Features */
+  ul.features { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  ul.features li {
+    display: flex; align-items: flex-start; gap: 12px;
+    background: var(--surface); border: 1px solid var(--border-soft);
+    border-radius: var(--radius); padding: 16px 18px; transition: border-color .15s ease;
+  }
+  ul.features li:hover { border-color: var(--border); }
+  ul.features svg { flex: none; width: 20px; height: 20px; margin-top: 1px; color: var(--accent); }
+
+  /* Install + cards */
+  .install-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  .card { background: var(--surface); border: 1px solid var(--border-soft); border-radius: var(--radius); padding: 22px; }
+  .card h3 { margin: 0 0 10px; display: flex; align-items: center; gap: 10px; }
+  .card h3 svg { width: 20px; height: 20px; color: var(--muted); }
+  .card p { margin: 0; color: var(--muted); }
+  .card p + pre { margin-bottom: 0; }
+  .note { color: var(--muted); margin: 18px 0 0; font-size: .95rem; }
+  code, pre { background: #0a0a0f; border: 1px solid var(--border); border-radius: 8px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  code { padding: 2px 7px; font-size: .88em; }
+  pre { padding: 12px 14px; margin: 14px 0 0; overflow-x: auto; }
+  pre code { background: none; border: none; padding: 0; }
+
+  /* FAQ */
+  details {
+    background: var(--surface); border: 1px solid var(--border-soft);
+    border-radius: var(--radius); padding: 4px 18px; margin-bottom: 12px;
+    transition: border-color .15s ease;
+  }
+  details:hover { border-color: var(--border); }
+  summary {
+    cursor: pointer; font-weight: 600; padding: 14px 0; list-style: none;
+    display: flex; justify-content: space-between; align-items: center; gap: 12px;
+  }
+  summary::-webkit-details-marker { display: none; }
+  summary::after {
+    content: ""; flex: none; width: 9px; height: 9px;
+    border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted);
+    transform: rotate(45deg); transition: transform .2s ease; margin-right: 4px;
+  }
+  details[open] summary::after { transform: rotate(225deg); }
+  details > p { margin: 0 0 16px; color: var(--muted); }
+
+  /* Comparison */
+  .compare-wrap { overflow-x: auto; border: 1px solid var(--border-soft); border-radius: var(--radius); -webkit-overflow-scrolling: touch; }
+  table.compare { border-collapse: collapse; width: 100%; min-width: 780px; }
+  table.compare caption { caption-side: bottom; text-align: left; color: var(--muted); font-size: .9rem; padding: 14px 14px 0; }
+  table.compare th, table.compare td { padding: 11px 12px; text-align: center; border-bottom: 1px solid var(--border-soft); font-weight: 500; }
+  table.compare thead th { color: var(--muted); font-weight: 600; font-size: .9rem; background: var(--surface); white-space: nowrap; }
+  table.compare thead tr:first-child th { border-bottom: 1px solid var(--border); }
+  table.compare th.tool, table.compare td.tool { text-align: left; white-space: nowrap; }
+  table.compare th.tool a { color: var(--text); font-weight: 600; }
+  table.compare th.tool a:hover { color: var(--accent); }
+  table.compare tbody tr:hover { background: var(--surface); }
+  table.compare tr.me { background: var(--accent-soft); }
+  table.compare tr.me th.tool a { color: var(--accent); }
+  table.compare .grp { border-left: 1px solid var(--border-soft); }
+  table.compare td.meta { color: var(--muted); white-space: nowrap; }
+  table.compare svg.ico { width: 18px; height: 18px; vertical-align: middle; color: var(--muted); }
+  table.compare sup { font-size: .68em; color: var(--muted); }
+  table.compare th[title] { cursor: help; }
+  table.compare thead tr:first-child th[title] { text-decoration: underline dotted var(--muted); text-underline-offset: 4px; }
+  .yes { color: var(--accent); font-weight: 700; }
+  .no { color: #55556a; }
+  .partial { color: #d9a441; font-weight: 700; }
+
+  /* Footer */
+  footer { border-top: 1px solid var(--border-soft); padding: 40px 0 56px; }
+  footer .wrap { text-align: center; color: var(--muted); font-size: .85rem; }
+  footer .links { margin-top: 12px; }
+  footer .links a { color: var(--muted); }
+  footer .links a:hover { color: var(--text); }
+
+  @media (max-width: 640px) {
+    .shots, ul.features, .install-grid { grid-template-columns: 1fr; }
+    .hero { padding: 56px 0 44px; }
+    section.block { padding: 44px 0; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    * { transition: none !important; }
+  }
+</style>
+</head>
+<body>
+
+<nav class="nav">
+  <div class="wrap">
+    <a class="brand" href="#top">
+      <img src="../img/icon_256.png" alt="" width="256" height="256">
+      SamRewritten
+    </a>
+    <div class="links">
+      <a class="nav-link" href="#features">功能特性</a>
+      <a class="nav-link" href="#compare">对比</a>
+      <a class="nav-link" href="#install">安装</a>
+      <a class="nav-link" href="/SamRewritten/cli.html" hreflang="en" lang="en">CLI</a>
+      <a class="nav-link" href="#faq">常见问题</a>
+      <a class="nav-link" href="/SamRewritten/" hreflang="en" lang="en">English</a>
+      <a class="btn" href="https://github.com/PaulCombal/SamRewritten/releases/latest">下载</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero" id="top">
+  <div class="wrap">
+    <img class="logo" width="256" height="256" fetchpriority="high" src="../img/icon_256.png" alt="SamRewritten 徽标">
+    <h1>SamRewritten</h1>
+    <p class="tagline">一款免费、开源的 Steam 成就管理器，支持 Linux 和 Windows。</p>
+    <div class="badges">
+      <span class="badge">免费 &amp; 开源</span>
+      <span class="badge">Linux</span>
+      <span class="badge">Windows</span>
+      <span class="badge">图形界面 + 命令行工具</span>
+    </div>
+    <div class="cta">
+      <a class="btn" href="https://github.com/PaulCombal/SamRewritten/releases/latest">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0 4-4m-4 4-4-4"/><path d="M5 21h14"/></svg>
+        下载
+      </a>
+      <a class="snap-store" href="https://snapcraft.io/samrewritten">
+        <img alt="从 Snap Store 获取" src="https://snapcraft.io/en/dark/install.svg" />
+      </a>
+      <a class="btn secondary" href="https://github.com/PaulCombal/SamRewritten">
+        <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5a12 12 0 0 0-3.8 23.4c.6.1.8-.3.8-.6v-2c-3.3.7-4-1.6-4-1.6-.5-1.4-1.3-1.8-1.3-1.8-1.1-.7 0-.7 0-.7 1.2 0 1.8 1.2 1.8 1.2 1.1 1.8 2.8 1.3 3.5 1 0-.8.4-1.3.7-1.6-2.7-.3-5.5-1.3-5.5-5.9 0-1.3.5-2.4 1.2-3.2 0-.3-.5-1.5.2-3.2 0 0 1-.3 3.3 1.2a11.5 11.5 0 0 1 6 0c2.3-1.5 3.3-1.2 3.3-1.2.7 1.7.2 2.9.1 3.2.8.8 1.2 1.9 1.2 3.2 0 4.6-2.8 5.6-5.5 5.9.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6A12 12 0 0 0 12 .5Z"/></svg>
+        在 GitHub 上查看
+      </a>
+    </div>
+  </div>
+</header>
+
+<main>
+
+  <section class="block">
+    <div class="wrap">
+      <div class="section-head">
+        <h2>什么是 SamRewritten？</h2>
+      </div>
+      <p class="lead">
+        SamRewritten 是一款工具，可让你在自己的 Steam 账户上<strong>解锁和重新锁定成就</strong>。
+        它还可以编辑支持此功能的游戏和应用的统计数据。虽然成就没有任何经济价值，
+        但它们被广泛用于展示收集进度和炫耀成绩。SamRewritten 同时提供精美的
+        <strong>GTK 图形界面</strong>和可脚本化的<strong>命令行工具</strong>。
+      </p>
+      <div class="shots">
+        <figure>
+          <img class="zoomable" width="910" height="602" src="../img/screenshot1.png" alt="SamRewritten GTK 界面，显示某款 Steam 游戏的成就列表及解锁开关" role="button" tabindex="0" aria-label="放大 GTK 版本截图">
+          <figcaption>GTK 版本预览</figcaption>
+        </figure>
+        <figure>
+          <img class="zoomable" width="906" height="602" src="../img/screenshot2.png" alt="SamRewritten Adwaita 界面预览，含浅色和深色主题" role="button" tabindex="0" aria-label="放大 Adwaita 版本截图">
+          <figcaption>Adwaita 版本预览</figcaption>
+        </figure>
+      </div>
+    </div>
+  </section>
+
+  <section class="block" id="features">
+    <div class="wrap">
+      <div class="section-head"><h2>功能特性</h2></div>
+      <ul class="features">
+        <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg> 一键锁定和解锁特定成就</li>
+        <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg> 为全部或选定的应用批量锁定/解锁成就</li>
+        <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg> 在自定义时间段内定时解锁成就</li>
+        <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg> 复制其他用户的解锁时间并在你的账户上重现</li>
+        <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg> 实时编辑游戏统计数据</li>
+        <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg> 按单个应用或批量导入/导出成就和统计数据（JSON）</li>
+        <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg> 挂机（伪装游戏中）：显示为游戏中，直到你手动关闭</li>
+        <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg> <span>进阶统计：游戏库总览、按天显示的解锁活动热力图，以及随时间变化的平均完成度（<a href="#stats">详见下文</a>）</span></li>
+        <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg> 审视看起来异常的成就解锁高峰，看清自己历史记录中的突出之处</li>
+        <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg> 可选的本地变更记录，记下 SamRewritten 的每一次改动，并可一键撤销</li>
+        <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg> 浅色和深色主题</li>
+        <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg> 除英语外，还支持法语、西班牙语、日语和巴西葡萄牙语</li>
+        <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg> <span>功能完备且无需 GTK 的命令行工具（<a href="/SamRewritten/cli.html" hreflang="en" lang="en">使用文档，英文</a>）</span></li>
+      </ul>
+      <p class="note">
+        SamRewritten 的翻译均由社区贡献，但<strong>目前尚未有人提交中文翻译</strong>。你无需是程序员也能参与——翻译大多只是填写一个文本文件而已。欢迎任何语言的贡献，请参阅<a href="https://github.com/PaulCombal/SamRewritten#translations">翻译指南</a>开始。
+      </p>
+    </div>
+  </section>
+
+  <section class="block" id="stats">
+    <div class="wrap">
+      <div class="section-head"><h2>进阶统计</h2></div>
+      <p class="lead">
+        点击侧边栏中的 Steam 个人资料，即可打开一个关于整个游戏库（而非单个游戏）的页面。页面上的所有内容都在<strong>本地</strong>计算，数据来自 Steam 早已保存在你磁盘上的成就记录 —— 因此其完整程度与那些记录完全一致。
+      </p>
+      <ul class="features">
+        <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg> <span><strong>游戏库总览</strong> —— 拥有的游戏数、已解锁成就数、平均完成度、完美游戏数与总游戏时长。</span></li>
+        <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg> <span><strong>解锁活动</strong> —— 日历热力图，每天一格，并可切换年份。将鼠标悬停在任意一天上，即可看到当天解锁了多少成就，以及来自哪款游戏。</span></li>
+        <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg> <span><strong>完成度变化</strong> —— 在你已经开始游玩的游戏中，平均完成度自第一次解锁至今的变化曲线。每当你开始一款新游戏，它都会下降，这正是游戏库真实的样子。</span></li>
+        <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg> <span><strong>异常活动</strong> —— 解锁速度过快或过于整齐、不像正常游玩的成就序列，并附上简短说明指出其突出之处。</span></li>
+        <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg> <span><strong>SamRewritten 的改动记录</strong> —— 需手动开启，默认关闭。开启后，SamRewritten 的每一次解锁、重新锁定与统计数据修改都会记录到本地文件中，可供查看与撤销。</span></li>
+      </ul>
+      <p class="note">
+        异常活动只提供线索，而非结论。某些游戏会在首次启动时一次性授予全部成就，看起来与批量解锁完全相同；页面会如实说明这一点，而不会妄下判断。
+      </p>
+    </div>
+  </section>
+
+  <section class="block" id="compare">
+    <div class="wrap">
+      <div class="section-head"><h2>SamRewritten 与其他 Steam 成就管理器的对比</h2></div>
+      <p class="lead">
+        SamRewritten 与其他 Steam 成就管理器及解锁工具的对比——包括初代
+        <a href="https://github.com/gibbed/SteamAchievementManager">由 Gibbed 开发的 Steam 成就管理器（SAM）</a>、
+        <a href="https://github.com/jsnli/Samira">Samira</a> 以及
+        <a href="https://github.com/zevnda/steam-game-idler">Steam Game Idler</a>。
+      </p>
+      <div class="compare-wrap">
+        <table class="compare">
+          <caption>SamRewritten 与其他 Steam 成就管理器的对比。<span class="yes">✓</span> 支持 · <span class="no">✕</span> 不支持。资料于 2026 年 6 月依据各项目自身文档整理。</caption>
+          <thead>
+            <tr>
+              <th class="tool" rowspan="2">工具</th>
+              <th class="grp" colspan="4" title="该工具能够读取和修改的 Steam 打包格式：Windows、Snap、Flatpak，或原生发行版软件包（apt/.deb）。">支持的 Steam 安装方式</th>
+              <th class="grp" rowspan="2" title="在选定的时间段内逐步解锁成就，而非一次性全部解锁。">定时解锁</th>
+              <th rowspan="2" title="复制其他用户的解锁顺序和间隔">复制解锁时间</th>
+              <th rowspan="2" title="将成就和统计数据以 JSON 文件形式备份和恢复。">导入/导出</th>
+              <th rowspan="2" title="提供命令行界面以实现自动化，无需图形界面。">可脚本化</th>
+              <th class="grp" rowspan="2" title="构建应用界面所用的图形工具包或框架。">图形界面技术栈</th>
+              <th rowspan="2" title="该项目所采用的开源许可证。">许可证</th>
+            </tr>
+            <tr>
+              <th class="grp" title="Windows Steam"><svg class="ico" viewBox="0 0 24 24" role="img" aria-label="Windows Steam"><rect x="2.5" y="2.5" width="8.5" height="8.5" rx="0.6" fill="#0078d4"/><rect x="13" y="2.5" width="8.5" height="8.5" rx="0.6" fill="#0078d4"/><rect x="2.5" y="13" width="8.5" height="8.5" rx="0.6" fill="#0078d4"/><rect x="13" y="13" width="8.5" height="8.5" rx="0.6" fill="#0078d4"/></svg></th>
+              <th title="Snap Steam"><svg class="ico" viewBox="7.87 -0.04 114.07 109.18" role="img" aria-label="Snap Steam"><path d="m72.2 24.74v35.05l24.28-24.27-24.28-10.78z" fill="#82bea0"/><path d="m55.61 50.33l-29.76 55.8 42.82-42.83-13.06-12.97z" fill="#82bea0"/><path d="m70.13 23.1l-61.26-22.14 61.26 60.88v-38.74z" fill="#82bea0"/><path d="m118.94 43.26l-10.04-20.16h-35.3l45.34 20.16z" fill="#fa6441"/></svg></th>
+              <th title="Flatpak Steam"><svg class="ico" viewBox="101 47 191 212" role="img" aria-label="Flatpak Steam"><g transform="translate(-1108.5714,-122.85715)"><g transform="matrix(0.65355666,0,0,0.65355666,1083.9554,58.477411)" fill="#4a90d9"><path d="m 474.6092,255.1181 1e-5,151.18111 -130.92667,75.59055 v -151.1811 z"/><path d="M 343.68252,330.70866 V 179.52756 L 212.75586,255.1181 Z"/><path d="m 218.61226,233.26169 c -13.54108,7.81795 -21.85641,22.22052 -21.85641,37.85641 v 119.18111 c 0,15.63589 8.31533,30.03846 21.85641,37.85641 l 103.21385,59.59055 c 13.54108,7.81794 30.17174,7.81794 43.71282,0 l 103.21386,-59.59055 c 13.54108,-7.81795 21.85641,-22.22052 21.85641,-37.85641 V 271.1181 c 0,-15.63589 -8.31533,-30.03846 -21.85641,-37.85641 L 365.53893,173.67115 c -13.54108,-7.81794 -30.17174,-7.81794 -43.71282,0 z m 130.92667,-31.87772 103.21386,59.59054 c 3.60767,2.08289 5.85641,5.97781 5.85641,10.14359 v 119.18111 c 0,4.16578 -2.24874,8.0607 -5.85641,10.14359 l -103.21386,59.59055 c -3.60767,2.08289 -8.10515,2.08289 -11.71282,0 L 234.61226,400.4428 c -3.60767,-2.08289 -5.85641,-5.97781 -5.85641,-10.14359 V 271.1181 c 0,-4.16578 2.24874,-8.0607 5.85641,-10.14359 l 103.21385,-59.59054 c 3.60767,-2.08289 8.10515,-2.08289 11.71282,0 z"/></g></g></svg></th>
+              <th title="原生 / 软件包 Steam（apt、.deb）"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="#c08440" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="原生或软件包 Steam（apt、.deb）"><path d="M16.5 9.4 7.5 4.21"/><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg></th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr class="me">
+              <th class="tool"><a href="https://github.com/PaulCombal/SamRewritten">SamRewritten</a></th>
+              <td class="grp"><span class="yes">✓</span></td><td><span class="yes">✓</span></td><td><span class="yes">✓</span></td><td><span class="yes">✓</span></td>
+              <td class="grp"><span class="yes">✓</span></td>
+              <td><span class="yes">✓</span></td>
+              <td><span class="yes">✓</span></td>
+              <td><span class="yes">✓</span></td>
+              <td class="meta grp">GTK 4 / libadwaita</td>
+              <td class="meta">GPL-3.0</td>
+            </tr>
+            <tr>
+              <th class="tool"><a href="https://github.com/gibbed/SteamAchievementManager">SAM (Gibbed)</a></th>
+              <td class="grp"><span class="yes">✓</span></td><td><span class="no">✕</span></td><td><span class="no">✕</span></td><td><span class="no">✕</span></td>
+              <td class="grp"><span class="no">✕</span></td>
+              <td><span class="no">✕</span></td>
+              <td><span class="no">✕</span></td>
+              <td><span class="no">✕</span></td>
+              <td class="meta grp">WinForms (.NET)</td>
+              <td class="meta">zlib</td>
+            </tr>
+            <tr>
+              <th class="tool"><a href="https://github.com/jsnli/Samira">Samira</a></th>
+              <td class="grp"><span class="no">✕</span></td><td><span class="no">✕</span></td><td><span class="no">✕</span></td><td><span class="yes">✓</span></td>
+              <td class="grp"><span class="no">✕</span></td>
+              <td><span class="no">✕</span></td>
+              <td><span class="no">✕</span></td>
+              <td><span class="no">✕</span></td>
+              <td class="meta grp">Tauri (React)</td>
+              <td class="meta">GPL-3.0</td>
+            </tr>
+            <tr>
+              <th class="tool"><a href="https://github.com/zevnda/steam-game-idler">Steam Game Idler</a></th>
+              <td class="grp"><span class="yes">✓</span></td><td><span class="no">✕</span></td><td><span class="no">✕</span></td><td><span class="no">✕</span></td>
+              <td class="grp"><span class="yes">✓</span></td>
+              <td><span class="yes">✓</span></td>
+              <td><span class="no">✕</span></td>
+              <td><span class="yes">✓</span><sup>1</sup></td>
+              <td class="meta grp">Tauri (Next.js)</td>
+              <td class="meta">MIT</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="note">
+        <sup>1</sup> Steam Game Idler 是一款图形应用；其引擎 <a href="https://github.com/zevnda/steam-utility">SteamUtility</a> 是一个独立的命令行工具。
+      </p>
+    </div>
+  </section>
+
+  <section class="block" id="install">
+    <div class="wrap">
+      <div class="section-head"><h2>安装</h2></div>
+      <div class="install-grid">
+        <div class="card">
+          <h3>
+            <svg viewBox="0 0 24 24" fill="currentColor"><rect x="2.5" y="2.5" width="8.5" height="8.5" rx="0.6"/><rect x="13" y="2.5" width="8.5" height="8.5" rx="0.6"/><rect x="2.5" y="13" width="8.5" height="8.5" rx="0.6"/><rect x="13" y="13" width="8.5" height="8.5" rx="0.6"/></svg>
+            Windows
+          </h3>
+          <p>从
+            <a href="https://github.com/PaulCombal/SamRewritten/releases/latest">发布页面</a>
+            下载官方安装程序，然后从开始菜单启动 SamRewritten。同时也提供便携版 ZIP。</p>
+        </div>
+        <div class="card">
+          <h3>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4a3 3 0 0 1 6 0c0 2 1 3 1 6s2 5 2 7-3 2-6 2-6 0-6-2 2-4 2-7 1-4 1-6Z"/><path d="M9.5 9h.01M14.5 9h.01"/></svg>
+            Linux
+          </h3>
+          <p>SamRewritten 可在<strong>所有 Linux 发行版</strong>上运行——支持 AppImage、
+            Snap Store 或 AUR。请查看
+            <a href="https://github.com/PaulCombal/SamRewritten#installation">安装说明</a>
+            以选择适合你所用发行版的方式。</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="block" id="faq">
+    <div class="wrap">
+      <div class="section-head"><h2>常见问题</h2></div>
+
+      <details open>
+        <summary>SamRewritten 能在 Linux 上运行吗？</summary>
+        <p>可以。它提供 Linux AppImage，并已上架 AUR（<code>samrewritten-git</code>）。它支持 Snap Steam、
+          Ubuntu/Debian 多架构以及 <code>.deb</code> 安装，还支持使用 Steam 运行时的发行版，例如 Gentoo 和 Arch。</p>
+      </details>
+
+      <details>
+        <summary>什么是 Steam 成就管理器？</summary>
+        <p>Steam 成就管理器（SAM）可让你在自己的 Steam 账户上解锁和重新锁定成就，并编辑
+          游戏统计数据。SamRewritten 是一款现代化的开源 Steam 成就管理器，支持 Linux 和 Windows。</p>
+      </details>
+
+      <details>
+        <summary>SamRewritten 是免费和开源的吗？</summary>
+        <p>是的——它免费且开源，托管在 GitHub 上。它与 Valve Corporation 或 Microsoft 无任何关联。</p>
+      </details>
+
+      <details>
+        <summary>SamRewritten 支持 Flatpak 版的 Steam 吗？</summary>
+        <p>支持。SamRewritten 可与 Flatpak 版本的 Steam 配合使用。Snap 和 .deb 安装的 Steam 也同样受支持。</p>
+      </details>
+
+      <details>
+        <summary>SamRewritten 能显示我的 Steam 成就统计吗？</summary>
+        <p>可以。点击侧边栏中的个人资料即可打开统计页面，其中包含游戏库总览、可切换年份的每日解锁活动热力图、平均完成度随时间变化的曲线图，以及对看起来异常的解锁高峰的审视 —— 详见<a href="#stats">进阶统计</a>。所有内容均在本地根据 Steam 早已保存在你磁盘上的成就记录计算得出。</p>
+      </details>
+
+      <details>
+        <summary>我可以通过命令行使用 SamRewritten 吗？</summary>
+        <p>可以。命令行工具无需 GTK，可以列出应用/成就/统计数据、批量锁定/解锁、
+          编辑统计数据、导入/导出 JSON，以及挂机（伪装游戏中）。每条命令都以 JSON 输出，便于脚本调用 ——
+          完整的命令参考请见 <a href="/SamRewritten/cli.html" hreflang="en" lang="en">CLI 使用文档（英文）</a>。</p>
+      </details>
+    </div>
+  </section>
+
+  <section class="block">
+    <div class="wrap">
+      <div class="section-head"><h2>致谢</h2></div>
+      <p class="lead">
+        SamRewritten 深受
+        <a href="https://github.com/gibbed/SteamAchievementManager">Gibbed 开发的 Steam 成就管理器</a>和
+        <a href="https://github.com/jsnli/Samira">jsnli 开发的 Samira</a> 的启发，也受到
+        <a href="https://github.com/PaulCombal/SamRewritten-legacy">SamRewritten 旧版</a>的启发。
+        感谢所有贡献者、用户以及给项目点星的朋友。
+      </p>
+    </div>
+  </section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>
+      SamRewritten 及其贡献者与 Valve Corporation 或 Microsoft 无任何关联。
+      Steam 和 Windows 是其各自所有者的商标。本软件以概念验证（Proof-of-Concept）形式提供；
+      请自行承担管理 Steam 账户的相关风险。
+    </p>
+    <p class="links"><a href="https://github.com/PaulCombal/SamRewritten">GitHub</a> &middot;
+       <a href="https://github.com/PaulCombal/SamRewritten/releases/latest">下载</a> &middot;
+       <a href="/SamRewritten/cli.html" hreflang="en" lang="en">CLI 文档</a> &middot;
+       <a href="https://github.com/PaulCombal/SamRewritten/issues">报告问题</a></p>
+    <p class="links"><a href="/SamRewritten/zh-hant/" hreflang="zh-Hant" lang="zh-Hant">繁體中文</a></p>
+  </div>
+</footer>
+
+<div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="截图查看器">
+  <button class="close" type="button" aria-label="关闭">&times;</button>
+  <img id="lightbox-img" src="" alt="">
+</div>
+
+<script>
+  (function () {
+    var box = document.getElementById('lightbox');
+    var boxImg = document.getElementById('lightbox-img');
+    var closeBtn = box.querySelector('.close');
+    var lastFocus = null;
+
+    function open(src, alt) {
+      lastFocus = document.activeElement;
+      boxImg.src = src;
+      boxImg.alt = alt || '';
+      box.classList.add('open');
+      closeBtn.focus();
+    }
+    function close() {
+      box.classList.remove('open');
+      boxImg.src = '';
+      if (lastFocus) lastFocus.focus();
+    }
+
+    document.querySelectorAll('.zoomable').forEach(function (img) {
+      img.addEventListener('click', function () { open(img.src, img.alt); });
+      img.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(img.src, img.alt); }
+      });
+    });
+
+    closeBtn.addEventListener('click', close);
+    box.addEventListener('click', function (e) { if (e.target !== boxImg) close(); });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && box.classList.contains('open')) close();
+    });
+  })();
+</script>
+
+</body>
+</html>

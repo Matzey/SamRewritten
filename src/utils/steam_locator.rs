@@ -3,17 +3,17 @@ use std::path::PathBuf;
 use std::sync::{OnceLock, RwLock};
 
 pub struct SteamLocator {
-    lib_path: Option<PathBuf>,
-    user_game_stats_schema_prefix: Option<String>,
-    local_app_banner_file_prefix: Option<String>,
+    lib_path: OnceLock<Option<PathBuf>>,
+    user_game_stats_schema_prefix: OnceLock<Option<String>>,
+    local_app_banner_file_prefix: OnceLock<Option<String>>,
 }
 
 impl SteamLocator {
     pub fn new() -> Self {
         Self {
-            lib_path: None,
-            user_game_stats_schema_prefix: None,
-            local_app_banner_file_prefix: None,
+            lib_path: OnceLock::new(),
+            user_game_stats_schema_prefix: OnceLock::new(),
+            local_app_banner_file_prefix: OnceLock::new(),
         }
     }
 
@@ -22,37 +22,51 @@ impl SteamLocator {
         INSTANCE.get_or_init(|| RwLock::new(SteamLocator::new()))
     }
 
-    pub fn get_lib_path(&mut self, silent: bool) -> Option<PathBuf> {
-        if self.lib_path.is_none() {
-            self.lib_path = Self::get_steamclient_lib_path(silent);
-        }
-        self.lib_path.clone()
+    pub fn get_lib_path(&self, silent: bool) -> Option<PathBuf> {
+        self.lib_path
+            .get_or_init(|| Self::get_steamclient_lib_path(silent))
+            .clone()
     }
 
-    pub fn get_user_game_stats_schema(&mut self, app_id: &u32) -> Result<PathBuf, SamError> {
-        if self.user_game_stats_schema_prefix.is_none() {
-            self.user_game_stats_schema_prefix = Self::get_user_game_stats_schema_prefix();
-        }
-
-        if let Some(prefix) = self.user_game_stats_schema_prefix.as_ref() {
-            let path_str = format!("{}{}.bin", prefix, app_id);
-            return Ok(PathBuf::from(path_str));
-        }
-
-        Err(SamError::UnknownError)
+    pub fn get_user_game_stats_schema(&self, app_id: &u32) -> Result<PathBuf, SamError> {
+        let prefix = self
+            .user_game_stats_schema_prefix
+            .get_or_init(Self::get_user_game_stats_schema_prefix)
+            .as_ref()
+            .ok_or(SamError::UnknownError)?;
+        Ok(PathBuf::from(format!("{}{}.bin", prefix, app_id)))
     }
 
-    pub fn get_local_app_banner_file_path(&mut self, app_id: &u32) -> Result<PathBuf, SamError> {
-        if self.local_app_banner_file_prefix.is_none() {
-            self.local_app_banner_file_prefix = Self::get_local_app_banner_file_prefix();
-        }
+    #[cfg(target_os = "linux")]
+    pub fn get_local_config_path(account_id: u32) -> Option<PathBuf> {
+        let relative = format!("userdata/{}/config/localconfig.vdf", account_id);
+        Self::get_local_steam_install_root_folders()
+            .into_iter()
+            .map(|root| root.join(&relative))
+            .find(|p| p.exists())
+    }
 
-        if let Some(prefix) = self.local_app_banner_file_prefix.as_ref() {
-            let path_str = format!("{}{}/header.jpg", prefix, app_id);
-            return Ok(PathBuf::from(path_str));
-        }
+    #[cfg(target_os = "windows")]
+    pub fn get_local_config_path(account_id: u32) -> Option<PathBuf> {
+        use winreg::RegKey;
+        use winreg::enums::HKEY_CURRENT_USER;
 
-        Err(SamError::UnknownError)
+        let subkey = RegKey::predef(HKEY_CURRENT_USER)
+            .open_subkey("SOFTWARE\\Valve\\Steam")
+            .ok()?;
+        let steam_path: String = subkey.get_value("SteamPath").ok()?;
+        let path = PathBuf::from(steam_path)
+            .join("userdata")
+            .join(account_id.to_string())
+            .join("config")
+            .join("localconfig.vdf");
+        path.exists().then_some(path)
+    }
+
+    pub fn get_local_app_banner_file_prefix_cached(&self) -> Option<String> {
+        self.local_app_banner_file_prefix
+            .get_or_init(Self::get_local_app_banner_file_prefix)
+            .clone()
     }
 
     #[cfg(target_os = "linux")]
@@ -60,12 +74,6 @@ impl SteamLocator {
         use std::path::Path;
 
         if let Ok(path_str) = std::env::var("SAM_STEAMCLIENT_PATH") {
-            return Some(Path::new(&path_str).to_owned());
-        }
-
-        if let Ok(real_home) = std::env::var("SNAP_REAL_HOME") {
-            let path_str =
-                real_home + "/snap/steam/common/.local/share/Steam/linux64/steamclient.so";
             return Some(Path::new(&path_str).to_owned());
         }
 
@@ -117,12 +125,8 @@ impl SteamLocator {
 
     #[cfg(target_os = "linux")]
     fn get_user_game_stats_schema_prefix() -> Option<String> {
-        if let Ok(real_home) = std::env::var("SNAP_REAL_HOME") {
-            let full_path = real_home
-                + "/snap/steam/common/.local/share/Steam/appcache/stats/UserGameStatsSchema_";
-            return Some(full_path);
-        }
-
+        // Defers to the install-root resolution so SAM_* / SNAP_REAL_HOME /
+        // default precedence stays in one place.
         let dirs = Self::get_local_steam_install_root_folders();
 
         if dirs.is_empty() {
@@ -149,19 +153,22 @@ impl SteamLocator {
     pub fn get_local_steam_install_root_folders() -> Vec<PathBuf> {
         use std::path::PathBuf;
 
-        if let Ok(real_home) = std::env::var("SNAP_REAL_HOME") {
-            let prefix = PathBuf::from(real_home).join("snap/steam/common/.local/share/Steam");
-            return vec![prefix];
-        }
-
+        // Explicit override wins over everything.
         if let Ok(path) = std::env::var("SAM_STEAM_INSTALL_ROOT") {
             return vec![PathBuf::from(path)];
         }
 
-        let home = std::env::var("HOME").expect("Failed to get home dir");
+        // When SAM itself runs as a snap, the real home (with the user's Steam
+        // installs) is exposed via SNAP_REAL_HOME rather than HOME.
+        let home = std::env::var("SNAP_REAL_HOME")
+            .or_else(|_| std::env::var("HOME"))
+            .expect("Failed to get home dir");
         let home_path = PathBuf::from(home);
 
+        // Flatpak first: it requires the PID-namespace join, so we prefer it when
+        // present. The GUI surfaces a warning when more than one install is found.
         let potential_dirs = [
+            home_path.join(".var/app/com.valvesoftware.Steam/.local/share/Steam"),
             home_path.join("snap/steam/common/.local/share/Steam"),
             home_path.join(".local/share/Steam"),
             home_path.join(".steam/steam"),

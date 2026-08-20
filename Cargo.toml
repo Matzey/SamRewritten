@@ -1,8 +1,9 @@
 [package]
 name = "SamRewritten"
-version = "1.2.3"
+version = "1.5.0"
 description = "Steam Achievement Manager Rewritten"
 edition = "2024"
+rust-version = "1.95"
 authors = [
     "Paul <abonnementspaul -@- gmail.com>",
     "Phillip <phillip.mendel -@- posteo.de>",
@@ -10,8 +11,8 @@ authors = [
 ]
 
 [dependencies]
-gtk = { version = "0", package = "gtk4", features = ["v4_6"], optional = true }
-adw = { version = "0", package = "libadwaita", features = ["v1_1"], optional = true }
+gtk = { version = "0", package = "gtk4", features = ["v4_14"], optional = true }
+adw = { version = "0", package = "libadwaita", features = ["v1_5"], optional = true }
 clap = { version = "4", features = ['derive'], optional = true }
 quick-xml = { version = "0", features = ["serialize"] }
 serde = { version = "1", features = ["derive"] }
@@ -19,12 +20,14 @@ serde_json = "1"
 reqwest = { version = "0", features = ["blocking"] }
 interprocess = "2"
 libloading = "0"
+keyvalues-serde = "0"
 
 [features]
-default = ['dep:gtk']
-adwaita = ['dep:gtk', 'dep:adw']
+default = ['gui']
+gui = ['dep:gtk']
+adwaita = ['gui', 'dep:adw']
 cli = ['dep:clap']
-win-console = ['dep:gtk']
+win-console = ['gui']
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0"
@@ -35,7 +38,7 @@ winres = "0"
 [package.metadata.appimage]
 icon = "assets/icon_256.png"
 desktop_entry = "package/samrewritten.desktop"
-assets = ["assets/gschemas.compiled"]
+assets = ["assets/gschemas.compiled", "assets/icons", "locale"]
 
 [profile.release]
 lto = "thin"

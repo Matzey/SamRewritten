@@ -14,14 +14,15 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 use crate::gui_frontend::MainApplication;
-use crate::gui_frontend::custom_progress_bar_widget::CustomProgressBar;
+use crate::gui_frontend::application_actions::set_app_action_enabled;
 use crate::gui_frontend::gobjects::achievement::GAchievementObject;
+use crate::gui_frontend::i18n::tr;
 use crate::gui_frontend::widgets::shimmer_image::ShimmerImage;
 use gtk::glib::clone;
 use gtk::pango::EllipsizeMode;
 use gtk::prelude::*;
 use gtk::{
-    Align, Box, Button, ClosureExpression, Frame, Label, ListBox, ListBoxRow, ListView,
+    Align, Box, Button, ClosureExpression, Frame, Label, ListBox, ListBoxRow, ListItem, ListView,
     NoSelection, Orientation, ScrolledWindow, SelectionMode, SignalListItemFactory, Stack,
     StackTransitionType, Widget, glib,
 };
@@ -35,7 +36,9 @@ fn create_header(application: &MainApplication) -> (ListBox, Button) {
     hbox.set_spacing(5);
 
     let button_stop = Button::builder().icon_name("go-previous").build();
-    let label = Label::builder().label("Stop and go back").build();
+    let label = Label::builder()
+        .label(tr("Stop and go back").as_str())
+        .build();
 
     hbox.append(&button_stop);
     hbox.append(&label);
@@ -44,6 +47,8 @@ fn create_header(application: &MainApplication) -> (ListBox, Button) {
         #[weak]
         application,
         move |_| {
+            // Refresh is disabled while the unlock runs, and this is the way out.
+            set_app_action_enabled(&application, "refresh_achievements_list", true);
             application.activate_action("refresh_achievements_list", None);
         }
     ));
@@ -82,6 +87,9 @@ pub fn create_achievements_automatic_view(
         .build();
 
     achievements_list_factory.connect_setup(move |_, list_item| {
+        let list_item = list_item
+            .downcast_ref::<ListItem>()
+            .expect("Needs to be a ListItem");
         let normal_icon = ShimmerImage::new();
         normal_icon.set_size_request(32, 32);
         let locked_icon = ShimmerImage::new();
@@ -114,11 +122,8 @@ pub fn create_achievements_automatic_view(
             .build();
         let remaining_time_label = Label::builder().build();
         let label_box = Box::builder().orientation(Orientation::Vertical).build();
-        let global_percentage_progress_bar = CustomProgressBar::new();
-        global_percentage_progress_bar.set_height_request(2);
         label_box.append(&name_label);
         label_box.append(&description_label);
-        let entry_box = Box::builder().orientation(Orientation::Vertical).build();
         let achievement_box = Box::builder()
             .orientation(Orientation::Horizontal)
             .margin_top(8)
@@ -130,9 +135,7 @@ pub fn create_achievements_automatic_view(
         achievement_box.append(&label_box);
         achievement_box.append(&spacer);
         achievement_box.append(&remaining_time_label);
-        entry_box.append(&achievement_box);
-        entry_box.append(&global_percentage_progress_bar);
-        list_item.set_child(Some(&entry_box));
+        list_item.set_child(Some(&achievement_box));
 
         list_item
             .property_expression("item")
@@ -153,16 +156,6 @@ pub fn create_achievements_automatic_view(
             .property_expression("item")
             .chain_property::<GAchievementObject>("icon-locked")
             .bind(&locked_icon, "url", Widget::NONE);
-
-        list_item
-            .property_expression("item")
-            .chain_property::<GAchievementObject>("global-achieved-percent")
-            .bind(&global_percentage_progress_bar, "value", Widget::NONE);
-
-        list_item
-            .property_expression("item")
-            .chain_property::<GAchievementObject>("global-achieved-percent-ok")
-            .bind(&global_percentage_progress_bar, "visible", Widget::NONE);
 
         list_item
             .property_expression("item")

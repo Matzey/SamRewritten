@@ -15,6 +15,8 @@
 
 use super::gobjects::stat::GStatObject;
 use super::request::{Request, SetFloatStat, SetIntStat};
+use crate::gui_frontend::i18n::tr;
+use crate::utils::action_journal::{Batch, Change, Op};
 use gtk::gio::{ListStore, spawn_blocking};
 use gtk::glib::SignalHandlerId;
 use gtk::glib::object::Cast;
@@ -60,6 +62,9 @@ pub fn create_stats_view() -> (Frame, ListStore, StringFilter) {
         .build();
 
     stats_list_factory.connect_setup(move |_, list_item| {
+        let list_item = list_item
+            .downcast_ref::<ListItem>()
+            .expect("Needs to be a ListItem");
         let adjustment = Adjustment::builder()
             .lower(i32::MIN as f64)
             .upper(i32::MAX as f64)
@@ -94,12 +99,12 @@ pub fn create_stats_view() -> (Frame, ListStore, StringFilter) {
 
         let icon_increment_only = gtk::Image::from_icon_name("go-up-symbolic");
         icon_increment_only.set_margin_end(8);
-        icon_increment_only.set_tooltip_text(Some("Increment only"));
+        icon_increment_only.set_tooltip_text(Some(tr("Increment only").as_str()));
         stat_box.append(&icon_increment_only);
 
         let protected_icon = gtk::Image::from_icon_name("action-unavailable-symbolic");
         protected_icon.set_margin_end(8);
-        protected_icon.set_tooltip_text(Some("This statistic is protected."));
+        protected_icon.set_tooltip_text(Some(tr("This statistic is protected.").as_str()));
         stat_box.append(&protected_icon);
 
         stat_box.append(&button_box);
@@ -115,6 +120,16 @@ pub fn create_stats_view() -> (Frame, ListStore, StringFilter) {
             .property_expression("item")
             .chain_property::<GStatObject>("current-value")
             .bind(&adjustment, "value", Widget::NONE);
+
+        list_item
+            .property_expression("item")
+            .chain_property::<GStatObject>("min-value")
+            .bind(&adjustment, "lower", Widget::NONE);
+
+        list_item
+            .property_expression("item")
+            .chain_property::<GStatObject>("max-value")
+            .bind(&adjustment, "upper", Widget::NONE);
 
         list_item
             .property_expression("item")
@@ -289,6 +304,24 @@ pub fn create_stats_view() -> (Frame, ListStore, StringFilter) {
                     join_handle.await.expect("spawn_blocking task panicked");
 
                 if success {
+                    let before = stat_object_clone.original_value();
+                    Batch::new(Op::StatEdit, app_id, "").record(vec![if stat_object_clone
+                        .is_integer()
+                    {
+                        Change::IntStat {
+                            id: stat_object_clone.id(),
+                            name: stat_object_clone.display_name(),
+                            before: before as i32,
+                            after: debounced_value as i32,
+                        }
+                    } else {
+                        Change::FloatStat {
+                            id: stat_object_clone.id(),
+                            name: stat_object_clone.display_name(),
+                            before: before as f32,
+                            after: debounced_value as f32,
+                        }
+                    }]);
                     stat_object_clone.set_original_value(debounced_value);
                 } else {
                     stat_object_clone.set_current_value(stat_object_clone.original_value());

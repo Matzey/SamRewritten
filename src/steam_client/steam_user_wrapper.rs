@@ -16,10 +16,10 @@
 use crate::steam_client::steam_user_vtable::ISteamUser;
 use crate::steam_client::steamworks_types::CSteamID;
 use crate::steam_client::wrapper_types::SteamClientError;
-use std::sync::Arc;
+use std::rc::Rc;
 
 pub struct SteamUser {
-    inner: Arc<SteamUserInner>,
+    inner: Rc<SteamUserInner>,
 }
 
 struct SteamUserInner {
@@ -29,7 +29,7 @@ struct SteamUserInner {
 impl SteamUser {
     pub unsafe fn from_raw(ptr: *mut ISteamUser) -> Self {
         Self {
-            inner: Arc::new(SteamUserInner { ptr }),
+            inner: Rc::new(SteamUserInner { ptr }),
         }
     }
 
@@ -59,6 +59,17 @@ impl SteamUser {
             let steam_id = CSteamID { m_steamid: id64 };
 
             Ok(steam_id)
+        }
+    }
+
+    pub fn b_logged_on(&self) -> Result<bool, SteamClientError> {
+        unsafe {
+            let vtable = (*self.inner.ptr)
+                .vtable
+                .as_ref()
+                .ok_or(SteamClientError::NullVtable)?;
+
+            Ok((vtable.b_logged_on)(self.inner.ptr))
         }
     }
 }

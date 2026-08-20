@@ -21,52 +21,34 @@ mod app_list_view_callbacks;
 mod app_view;
 mod application_actions;
 mod custom_progress_bar_widget;
+/// Scripting aid for driving the UI from outside; never built into a release.
+#[cfg(debug_assertions)]
+mod dev_widgets;
+mod dialogs;
+mod friend_picker;
 mod gobjects;
 mod gsettings;
+mod i18n;
+mod profile_view;
 mod request;
 mod stat_view;
 mod ui_components;
+mod unlock_queue;
+mod unlock_scheduler;
 mod widgets;
 
 use crate::APP_ID;
-use crate::gui_frontend::request::Request;
-use crate::utils::bidir_child::BidirChild;
+use crate::backend::orchestrator_client::shutdown_and_wait;
 use app_list_view::create_main_ui;
 use gtk::glib::ExitCode;
 use gtk::prelude::{ApplicationExt, ApplicationExtManual};
-use request::Shutdown;
-use std::sync::RwLock;
-
-static DEFAULT_PROCESS: RwLock<Option<BidirChild>> = RwLock::new(None);
-
-fn shutdown() {
-    if let Err(err) = Shutdown.request() {
-        eprintln!("[CLIENT] Failed to send shutdown message: {}", err);
-        return;
-    };
-
-    let mut guard = DEFAULT_PROCESS.write().unwrap();
-    if let Some(ref mut bidir) = *guard {
-        bidir
-            .child
-            .wait()
-            .expect("[CLIENT] Failed to wait on orchestrator to shutdown");
-    } else {
-        panic!("[CLIENT] No orchestrator process to shutdown");
-    }
-}
 
 #[cfg(not(feature = "adwaita"))]
 pub type MainApplication = gtk::Application;
 #[cfg(feature = "adwaita")]
 pub type MainApplication = adw::Application;
 
-pub fn main_ui(orchestrator: BidirChild) -> ExitCode {
-    {
-        let mut guard = DEFAULT_PROCESS.write().unwrap();
-        *guard = Some(orchestrator);
-    }
-
+pub fn main_ui() -> ExitCode {
     let main_app = MainApplication::builder()
         .application_id(APP_ID)
         .flags(
@@ -76,6 +58,6 @@ pub fn main_ui(orchestrator: BidirChild) -> ExitCode {
         .build();
 
     main_app.connect_command_line(create_main_ui);
-    main_app.connect_shutdown(move |_| shutdown());
+    main_app.connect_shutdown(move |_| shutdown_and_wait());
     main_app.run()
 }

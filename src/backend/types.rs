@@ -16,10 +16,6 @@
 use std::convert::TryFrom;
 use std::str::FromStr;
 
-pub enum KeyValueEncoding {
-    Utf8,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UserStatType {
     Invalid = 0,
@@ -53,7 +49,7 @@ impl FromStr for UserStatType {
         match s.to_lowercase().as_str() {
             "int" | "integer" => Ok(UserStatType::Integer),
             "float" => Ok(UserStatType::Float),
-            "averagerate" => Ok(UserStatType::AverageRate),
+            "avgrate" | "averagerate" => Ok(UserStatType::AverageRate),
             "achievements" => Ok(UserStatType::Achievements),
             "groupachievements" => Ok(UserStatType::GroupAchievements),
             _ => Err(()),
