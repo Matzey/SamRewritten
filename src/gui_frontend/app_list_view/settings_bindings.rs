@@ -14,17 +14,21 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 use crate::gui_frontend::MainApplication;
-use crate::gui_frontend::app_list_view::FilterState;
+use crate::gui_frontend::app_list_view::{Collections, FilterState};
 use crate::gui_frontend::dialogs::show_message_dialog;
+use crate::gui_frontend::gobjects::online_state::{GOnlineState, online_state};
+use crate::gui_frontend::gsettings::get_settings;
 use crate::gui_frontend::i18n::{STEAM_LANGUAGES, tr, tr_noop};
+use crate::gui_frontend::request::{Request, SetStealthMode};
 use crate::gui_frontend::widgets::steam_app_card::ANIMATIONS_DISABLED;
-use gtk::gio::{Settings, SimpleAction};
-use gtk::glib::clone;
+use gtk::gio::{Settings, SimpleAction, spawn_blocking};
+use gtk::glib::{MainContext, clone};
 use gtk::prelude::*;
 use gtk::{CustomFilter, CustomSorter, glib};
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Every boolean filter key the sidebar exposes. Kept in sync with `FILTERS` in
 /// `sidebar.rs`, which owns their labels and ordering.
@@ -35,8 +39,10 @@ const FILTER_KEYS: &[&str] = &[
     "filter-hide-never-launched",
     "filter-hide-no-unlocked",
     "filter-hide-without-achievements",
+    "filter-hide-steam-hidden",
 ];
 
+#[allow(clippy::too_many_arguments)]
 pub fn setup_settings_bindings(
     application: &MainApplication,
     settings: &Settings,
@@ -44,7 +50,9 @@ pub fn setup_settings_bindings(
     list_custom_sorter: &CustomSorter,
     filter_state: Rc<FilterState>,
     sort_mode_cache: Rc<RefCell<String>>,
+    collections: Rc<Collections>,
     on_filters_changed: Rc<dyn Fn()>,
+    on_apps_retired: Rc<dyn Fn()>,
 ) {
     // One handler per key rather than one for the lot: a `connect_changed`
     // with no key fires for every setting, including language and theme.
@@ -67,6 +75,23 @@ pub fn setup_settings_bindings(
             ),
         );
     }
+
+    settings.connect_changed(
+        Some("filter-collection"),
+        clone!(
+            #[weak]
+            list_custom_filter,
+            #[strong]
+            collections,
+            #[strong]
+            on_filters_changed,
+            move |s, _| {
+                collections.select(s.string("filter-collection").as_str());
+                list_custom_filter.changed(gtk::FilterChange::Different);
+                on_filters_changed();
+            }
+        ),
+    );
 
     // Sort radio: two-way bound to gsettings; re-sorts on any change.
     application.add_action(&settings.create_action("app-sort"));
@@ -219,6 +244,100 @@ pub fn setup_settings_bindings(
             }
         ),
     );
+
+    // Pushing can fail before the orchestrator exists; the spawn path resends.
+    let appear_in_game = SimpleAction::new_stateful(
+        "appear-in-game",
+        None,
+        &settings.boolean("appear-in-game").to_variant(),
+    );
+    appear_in_game.connect_activate(clone!(
+        #[strong]
+        settings,
+        move |action, _| {
+            let value = !action.state().and_then(|s| s.get::<bool>()).unwrap_or(true);
+            if let Err(e) = settings.set_boolean("appear-in-game", value) {
+                eprintln!("[CLIENT] Error saving appear-in-game setting: {e:?}");
+            }
+        }
+    ));
+    application.add_action(&appear_in_game);
+    settings.connect_changed(
+        Some("appear-in-game"),
+        clone!(
+            #[strong]
+            appear_in_game,
+            move |s, _| appear_in_game.set_state(&s.boolean("appear-in-game").to_variant())
+        ),
+    );
+
+    // Stealth writes need a stats load Steam refuses offline.
+    let apply_online = clone!(
+        #[strong]
+        settings,
+        #[strong]
+        appear_in_game,
+        move |state: &GOnlineState| {
+            let online = state.online();
+            if !online
+                && !settings.boolean("appear-in-game")
+                && let Err(e) = settings.set_boolean("appear-in-game", true)
+            {
+                eprintln!("[CLIENT] Error forcing appear-in-game on: {e:?}");
+            }
+            appear_in_game.set_enabled(online && settings.is_writable("appear-in-game"));
+        }
+    );
+
+    let wanted_stealth = Arc::new(AtomicBool::new(!settings.boolean("appear-in-game")));
+    settings.connect_changed(
+        Some("appear-in-game"),
+        clone!(
+            #[strong]
+            on_apps_retired,
+            #[strong]
+            wanted_stealth,
+            #[weak]
+            application,
+            move |_, _| {
+                wanted_stealth.store(!get_settings().boolean("appear-in-game"), Ordering::Relaxed);
+                let wanted = Arc::clone(&wanted_stealth);
+                let handle = spawn_blocking(move || {
+                    (SetStealthMode {
+                        on: wanted.load(Ordering::Relaxed),
+                    })
+                    .request()
+                });
+                MainContext::default().spawn_local(clone!(
+                    #[strong]
+                    on_apps_retired,
+                    #[weak]
+                    application,
+                    async move {
+                        let failure = match handle.await {
+                            Ok(Ok(_)) => {
+                                on_apps_retired();
+                                return;
+                            }
+                            Ok(Err(e)) => format!("{e:?}"),
+                            Err(e) => format!("{e:?}"),
+                        };
+                        eprintln!("[CLIENT] Could not push the in-game setting: {failure}");
+                        show_message_dialog(
+                            application.active_window().as_ref(),
+                            &tr("Could not change the in-game setting"),
+                            &tr("The change could not be applied. Restart SamRewritten and try again."),
+                        );
+                    }
+                ));
+            }
+        ),
+    );
+
+    // After the listener above: forcing the key on is what pushes stealth off.
+    let online = online_state();
+    apply_online(&online);
+    online.connect_online_notify(apply_online);
 
     // Disable animations: cached in a global AtomicBool that SteamAppCard reads.
     ANIMATIONS_DISABLED.store(settings.boolean("disable-animations"), Ordering::Relaxed);

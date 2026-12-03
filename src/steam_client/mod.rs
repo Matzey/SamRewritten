@@ -15,6 +15,8 @@
 
 pub mod client_engine_vtable;
 pub mod client_engine_wrapper;
+pub mod client_unified_messages_vtable;
+pub mod client_unified_messages_wrapper;
 pub mod client_user_stats_map_vtable;
 pub mod client_user_stats_map_wrapper;
 pub mod client_user_vtable;
@@ -37,4 +39,5 @@ pub mod steam_user_wrapper;
 pub mod steam_utils_vtable;
 pub mod steam_utils_wrapper;
 pub mod steamworks_types;
+pub mod vtable_probe;
 pub mod wrapper_types;

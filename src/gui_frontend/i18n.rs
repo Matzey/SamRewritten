@@ -34,6 +34,15 @@ pub const LANGUAGES: &[(&str, &str)] = &[
     ("pt_BR", "Português (Brasil)"),
     ("es", "Español"),
     ("ja", "日本語"),
+    ("ru", "Русский"),
+    ("de", "Deutsch"),
+    ("uk", "Українська"),
+    ("zh_Hans", "简体中文"),
+    ("zh_Hant", "繁體中文"),
+    ("tr", "Türkçe"),
+    ("el", "Ελληνικά"),
+    ("it", "Italiano"),
+    ("pl", "Polski"),
 ];
 
 /// Steam's own language names as they appear in `UserGameStatsSchema_<appid>.bin`,

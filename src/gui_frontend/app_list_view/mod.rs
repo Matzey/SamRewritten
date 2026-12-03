@@ -22,22 +22,29 @@ mod settings_bindings;
 mod sidebar;
 
 use crate::backend::app_lister::{AppModel, AppModelType};
+use crate::backend::local_stats::LocalIndex;
+use crate::backend::steam_collections::{CollectionModel, HIDDEN_ID};
+use crate::backend::user_unlock_times::account_id;
 use crate::gui_frontend::MainApplication;
 use crate::gui_frontend::app_list_view_callbacks::switch_from_app_list_to_app;
 use crate::gui_frontend::app_view::create_app_view;
 use crate::gui_frontend::application_actions::{
-    set_app_action_enabled, set_timed_unlock_actions_enabled, setup_app_actions,
+    set_app_action_enabled, set_selection_actions_enabled, set_timed_unlock_actions_enabled,
+    setup_app_actions,
 };
-use crate::gui_frontend::dialogs::choose_steam_install_then;
+use crate::gui_frontend::dialogs::{choose_steam_install_then, show_message_dialog};
+use crate::gui_frontend::gobjects::online_state::{GOnlineState, online_state};
 use crate::gui_frontend::gobjects::steam_app::GSteamAppObject;
 use crate::gui_frontend::gsettings::get_settings;
 use crate::gui_frontend::i18n::tr;
 use crate::gui_frontend::profile_view::build_profile_view;
 use crate::gui_frontend::profile_view::identity::{Identity, SharedIdentity, load_identity};
-use crate::gui_frontend::request::{AppProgress, LaunchApp, Request, StopApp};
+use crate::gui_frontend::request::{
+    AppProgress, GetCollections, GetRunningApps, LaunchApp, Request, SetStealthMode, StopApp,
+};
 use crate::gui_frontend::ui_components::{
-    create_context_menu_button, set_context_popover_to_app_list_context,
-    set_context_popover_to_profile_context,
+    create_context_menu_button, set_app_details_view_options,
+    set_context_popover_to_app_list_context, set_context_popover_to_profile_context,
 };
 use crate::gui_frontend::widgets::steam_app_card::{CARD_HEIGHT, CARD_MIN_WIDTH, SteamAppCard};
 use crate::utils::action_journal;
@@ -45,7 +52,7 @@ use crate::utils::app_paths::get_executable_path;
 use crate::utils::arguments::parse_gui_arguments;
 use achievement_loader::AchievementLoader;
 use bulk_actions::create_bulk_actions;
-use gtk::gio::{ApplicationCommandLine, ListStore, spawn_blocking};
+use gtk::gio::{ApplicationCommandLine, ListStore, SimpleAction, spawn_blocking};
 use gtk::glib::ExitCode;
 use gtk::glib::{MainContext, clone};
 use gtk::prelude::*;
@@ -59,12 +66,13 @@ use gtk::{IconSize, glib};
 use progress_actions::create_progress_actions;
 use refresh_actions::{
     create_clear_all_action, create_refresh_achievements_action, create_refresh_app_list_action,
+    create_rescan_counts_action,
 };
 use settings_bindings::setup_settings_bindings;
-use sidebar::{build_sidebar, sort_needs_counts};
+use sidebar::{build_sidebar, drop_counts_dependent_settings, sort_needs_counts};
 use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::process::Command;
 use std::rc::Rc;
 
@@ -76,6 +84,48 @@ pub(super) struct FilterState {
     pub hide_never_launched: Cell<bool>,
     pub hide_no_unlocked: Cell<bool>,
     pub hide_without_achievements: Cell<bool>,
+    pub hide_steam_hidden: Cell<bool>,
+}
+
+#[derive(Default)]
+pub(super) struct Collections {
+    models: RefCell<Vec<CollectionModel>>,
+    selected: RefCell<Option<HashSet<u32>>>,
+    hidden: RefCell<HashSet<u32>>,
+}
+
+impl Collections {
+    fn app_ids_of(models: &[CollectionModel], id: &str) -> Option<HashSet<u32>> {
+        models
+            .iter()
+            .find(|model| model.id == id && model.id != HIDDEN_ID && model.unsupported.is_none())
+            .map(|model| model.app_ids.iter().copied().collect())
+    }
+
+    fn store(&self, models: Vec<CollectionModel>, selected_id: &str) {
+        *self.hidden.borrow_mut() = models
+            .iter()
+            .find(|model| model.id == HIDDEN_ID && model.unsupported.is_none())
+            .map(|model| model.app_ids.iter().copied().collect())
+            .unwrap_or_default();
+        *self.models.borrow_mut() = models;
+        self.select(selected_id);
+    }
+
+    fn select(&self, id: &str) {
+        *self.selected.borrow_mut() = Self::app_ids_of(&self.models.borrow(), id);
+    }
+
+    fn shows(&self, app_id: u32) -> bool {
+        self.selected
+            .borrow()
+            .as_ref()
+            .is_none_or(|ids| ids.contains(&app_id))
+    }
+
+    fn is_hidden_in_steam(&self, app_id: u32) -> bool {
+        self.hidden.borrow().contains(&app_id)
+    }
 }
 
 impl FilterState {
@@ -96,6 +146,8 @@ impl FilterState {
             .set(settings.boolean("filter-hide-no-unlocked"));
         self.hide_without_achievements
             .set(settings.boolean("filter-hide-without-achievements"));
+        self.hide_steam_hidden
+            .set(settings.boolean("filter-hide-steam-hidden"));
     }
 
     fn depends_on_counts(&self) -> bool {
@@ -104,12 +156,6 @@ impl FilterState {
             || self.hide_without_achievements.get()
     }
 }
-
-const COUNT_FILTER_KEYS: &[&str] = &[
-    "filter-hide-fully-unlocked",
-    "filter-hide-no-unlocked",
-    "filter-hide-without-achievements",
-];
 
 #[cfg(feature = "adwaita")]
 const SIDEBAR_COLLAPSE_WIDTH: i32 = 1150;
@@ -217,6 +263,53 @@ pub(super) fn recompute_idle_cap(list_store: &ListStore, idle_count: &Cell<usize
     }
 }
 
+thread_local! {
+    static IDLE_PENDING: RefCell<HashMap<u32, usize>> = RefCell::new(HashMap::new());
+}
+
+fn idle_pending(app_id: u32, pending: bool) {
+    IDLE_PENDING.with(|counts| {
+        let mut counts = counts.borrow_mut();
+        if pending {
+            *counts.entry(app_id).or_insert(0) += 1;
+        } else if let Some(count) = counts.get_mut(&app_id) {
+            *count -= 1;
+            if *count == 0 {
+                counts.remove(&app_id);
+            }
+        }
+    });
+}
+
+fn idle_is_pending(app_id: u32) -> bool {
+    IDLE_PENDING.with(|counts| counts.borrow().contains_key(&app_id))
+}
+
+/// The orchestrator retires children on its own, so counting requests desyncs.
+pub(super) fn sync_idle_from_orchestrator(list_store: &ListStore, idle_count: &Rc<Cell<usize>>) {
+    let running = spawn_blocking(|| GetRunningApps.request());
+    MainContext::default().spawn_local(clone!(
+        #[weak]
+        list_store,
+        #[strong]
+        idle_count,
+        async move {
+            let Ok(Ok(running)) = running.await else {
+                return;
+            };
+            let running: HashSet<u32> = running.into_iter().collect();
+            for i in 0..list_store.n_items() {
+                if let Some(app) = list_store.item(i).and_downcast::<GSteamAppObject>()
+                    && !idle_is_pending(app.app_id())
+                {
+                    app.set_is_idling(running.contains(&app.app_id()));
+                }
+            }
+            recompute_idle_cap(&list_store, &idle_count);
+        }
+    ));
+}
+
 /// Apply a known delta (+1 / -1) to `idle_count`. Cards' `can_start_idling`
 /// only flips when the count crosses `MAX_CONCURRENT_IDLE` — otherwise this is
 /// O(1) and avoids the per-toggle full-store walk.
@@ -240,6 +333,23 @@ fn apply_idle_cap_delta(list_store: &ListStore, idle_count: &Cell<usize>, delta:
 }
 
 pub type PrefetchedProgress = Rc<RefCell<Option<(u32, String, AppProgress)>>>;
+
+fn counts_complete(list_store: &ListStore) -> bool {
+    let mut any = false;
+    for i in 0..list_store.n_items() {
+        let Some(app) = list_store.item(i).and_downcast::<GSteamAppObject>() else {
+            continue;
+        };
+        if app.is_synthetic() {
+            continue;
+        }
+        any = true;
+        if !app.achievements_loaded() {
+            return false;
+        }
+    }
+    any
+}
 
 pub fn create_main_ui(
     application: &MainApplication,
@@ -283,8 +393,8 @@ pub fn create_main_ui(
         app_stack,
         app_shimmer_image,
         app_label,
-        _app_achievements_button,
-        _app_stats_button,
+        app_achievements_button,
+        app_stats_button,
         app_achievement_count_value,
         app_stats_count_value,
         app_type_value,
@@ -365,6 +475,25 @@ pub fn create_main_ui(
         context_menu_button_loading_progress_label,
         context_menu_button_info_label,
     ) = create_context_menu_button();
+    app_achievements_button.connect_clicked(clone!(
+        #[weak]
+        menu_model,
+        move |_| set_app_details_view_options(&menu_model, true)
+    ));
+    app_stats_button.connect_clicked(clone!(
+        #[weak]
+        menu_model,
+        move |_| set_app_details_view_options(&menu_model, false)
+    ));
+    app_stack.connect_visible_child_name_notify(clone!(
+        #[weak]
+        menu_model,
+        move |stack| match stack.visible_child_name().as_deref() {
+            Some("achievements") => set_app_details_view_options(&menu_model, true),
+            Some("stats") => set_app_details_view_options(&menu_model, false),
+            _ => {}
+        }
+    ));
     let sidebar_button = ToggleButton::builder()
         .icon_name("sidebar-show-symbolic")
         .tooltip_text(tr("Show or hide the sidebar").as_str())
@@ -420,6 +549,7 @@ pub fn create_main_ui(
     let search_text_lower: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
     let counts_ready: Rc<Cell<bool>> = Rc::new(Cell::new(false));
     let counts_wanted_by_profile: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+    let collections: Rc<Collections> = Rc::new(Collections::default());
 
     let list_custom_filter = gtk::CustomFilter::new(clone!(
         #[strong]
@@ -428,6 +558,8 @@ pub fn create_main_ui(
         counts_ready,
         #[strong]
         search_text_lower,
+        #[strong]
+        collections,
         move |obj| {
             let app = obj.downcast_ref::<GSteamAppObject>().unwrap();
 
@@ -442,6 +574,13 @@ pub fn create_main_ui(
                 return false;
             }
             if filter_state.hide_never_launched.get() && app.last_played() == 0 {
+                return false;
+            }
+            let app_id = app.app_id();
+            if filter_state.hide_steam_hidden.get() && collections.is_hidden_in_steam(app_id) {
+                return false;
+            }
+            if !collections.shows(app_id) {
                 return false;
             }
 
@@ -552,9 +691,12 @@ pub fn create_main_ui(
         // Only landed counts can change what a completion filter decides, and
         // the search box mutates the store twice per keystroke.
         move |counts_moved: bool| {
-            let needs_counts = filter_state.depends_on_counts()
-                || sort_needs_counts(sort_mode_cache.borrow().as_str())
-                || counts_wanted_by_profile.get();
+            // Offline an uncovered app settles as a fabricated 0/0, and the
+            // completion filters would decide on that.
+            let needs_counts = online_state().online()
+                && (filter_state.depends_on_counts()
+                    || sort_needs_counts(sort_mode_cache.borrow().as_str())
+                    || counts_wanted_by_profile.get());
             let (loaded, total) = achievement_loader.counts_progress(&list_store);
             let ready = total > 0 && loaded == total;
             if ready {
@@ -598,6 +740,135 @@ pub fn create_main_ui(
     ));
 
     let identity: SharedIdentity = Rc::new(Identity::default());
+    // Without this the sweep stops as soon as what is on screen is satisfied.
+    let counts_prefilled = Rc::new(Cell::new(false));
+    let prefill_counts: Rc<dyn Fn()> = Rc::new(clone!(
+        #[strong]
+        identity,
+        #[weak]
+        list_store,
+        #[strong]
+        achievement_loader,
+        #[strong]
+        counts_prefilled,
+        move || {
+            let steam_id64 = identity.steam_id64.get();
+            if steam_id64 == 0 || list_store.n_items() == 0 || counts_prefilled.replace(true) {
+                return;
+            }
+            achievement_loader.hold_sweep();
+            let account = account_id(steam_id64);
+            let handle = spawn_blocking(move || {
+                LocalIndex::build(account)
+                    .map(|index| index.read_all())
+                    .unwrap_or_default()
+            });
+            MainContext::default().spawn_local(clone!(
+                #[weak]
+                list_store,
+                #[strong]
+                achievement_loader,
+                async move {
+                    let counts = handle.await.unwrap_or_default();
+                    crate::dev_println!("APPLST", "local files settled {} apps", counts.len());
+                    if counts.is_empty() {
+                        achievement_loader.release_sweep(&list_store);
+                        return;
+                    }
+                    achievement_loader.apply_local(&list_store, &counts);
+                }
+            ));
+        }
+    ));
+    let collections_generation = Rc::new(Cell::new(0u64));
+    let refresh_collections: Rc<dyn Fn()> = Rc::new(clone!(
+        #[weak]
+        list_store,
+        #[weak]
+        list_custom_filter,
+        #[strong]
+        collections,
+        #[strong]
+        collections_generation,
+        #[strong]
+        sidebar,
+        #[strong]
+        settings,
+        #[strong]
+        on_filters_changed,
+        move || {
+            let library: Vec<u32> = (0..list_store.n_items())
+                .filter_map(|i| list_store.item(i).and_downcast::<GSteamAppObject>())
+                .filter(|app| !app.is_synthetic())
+                .map(|app| app.app_id())
+                .collect();
+            if library.is_empty() {
+                return;
+            }
+            let generation = collections_generation.get() + 1;
+            collections_generation.set(generation);
+            let handle = spawn_blocking(move || (GetCollections { library }).request());
+            MainContext::default().spawn_local(clone!(
+                #[weak]
+                list_custom_filter,
+                #[strong]
+                collections,
+                #[strong]
+                collections_generation,
+                #[strong]
+                sidebar,
+                #[strong]
+                settings,
+                #[strong]
+                on_filters_changed,
+                async move {
+                    let models = match handle.await {
+                        Ok(Ok(models)) => models,
+                        Ok(Err(e)) => {
+                            crate::dev_println!("CLIENT", "No collections: {e}");
+                            Vec::new()
+                        }
+                        Err(e) => {
+                            eprintln!("[CLIENT] Spawn blocking error: {e:?}");
+                            Vec::new()
+                        }
+                    };
+                    if collections_generation.get() != generation {
+                        return;
+                    }
+                    let selected = settings.string("filter-collection");
+                    sidebar.set_collections(&models, selected.as_str());
+                    collections.store(models, selected.as_str());
+                    list_custom_filter.changed(gtk::FilterChange::Different);
+                    on_filters_changed();
+                }
+            ));
+        }
+    ));
+    sidebar.connect_collection_selected(clone!(
+        #[strong]
+        settings,
+        move |id| {
+            if settings.string("filter-collection") != id
+                && let Err(e) = settings.set_string("filter-collection", &id)
+            {
+                eprintln!("[CLIENT] Error saving filter-collection setting: {e:?}");
+            }
+        }
+    ));
+    let on_library_loaded: Rc<dyn Fn()> = Rc::new(clone!(
+        #[strong]
+        counts_prefilled,
+        #[strong]
+        prefill_counts,
+        #[strong]
+        refresh_collections,
+        move || {
+            counts_prefilled.set(false);
+            prefill_counts();
+            refresh_collections();
+        }
+    ));
     let on_open_app: Rc<dyn Fn(&GSteamAppObject)> = Rc::new(clone!(
         #[weak]
         application,
@@ -663,16 +934,96 @@ pub fn create_main_ui(
             sync_counts_state(false);
         }
     ));
+    let on_measure_apps: Rc<dyn Fn(Vec<u32>)> = Rc::new(clone!(
+        #[strong]
+        achievement_loader,
+        #[weak]
+        list_store,
+        #[strong]
+        counts_wanted_by_profile,
+        #[strong]
+        sync_counts_state,
+        move |app_ids: Vec<u32>| {
+            counts_wanted_by_profile.set(true);
+            achievement_loader.queue_apps(&app_ids, &list_store);
+            sync_counts_state(false);
+        }
+    ));
     let counts_loading: Rc<dyn Fn() -> bool> = Rc::new(clone!(
         #[strong]
         achievement_loader,
         move || achievement_loader.is_working()
     ));
+    let counts_progress: Rc<dyn Fn() -> (u32, u32)> = Rc::new(clone!(
+        #[strong]
+        achievement_loader,
+        #[weak]
+        list_store,
+        #[upgrade_or]
+        (0, 0),
+        move || achievement_loader.counts_progress(&list_store)
+    ));
+    let action_rescan_counts = create_rescan_counts_action(
+        &list_store,
+        &achievement_loader,
+        &counts_wanted_by_profile,
+        &sync_counts_state,
+    );
+    application.add_action(&action_rescan_counts);
+
+    // After the action exists, or the immediate call finds nothing to disable.
+    let apply_online_counts = clone!(
+        #[strong]
+        sync_counts_state,
+        #[weak]
+        application,
+        #[weak]
+        list_stack,
+        #[weak]
+        menu_model,
+        move |state: &GOnlineState| {
+            set_app_action_enabled(&application, "rescan_achievement_counts", state.online());
+            if !state.online() && list_stack.visible_child_name().as_deref() == Some("profile") {
+                set_context_popover_to_app_list_context(&menu_model, &application);
+                list_stack.set_visible_child_name("list");
+            }
+            sync_counts_state(false);
+        }
+    );
+    apply_online_counts(&online_state());
+    online_state().connect_online_notify(apply_online_counts);
+    let on_rescan_all: Rc<dyn Fn()> = Rc::new(clone!(
+        #[strong]
+        action_rescan_counts,
+        move || action_rescan_counts.activate(None)
+    ));
+    let on_cancel_scan: Rc<dyn Fn()> = Rc::new(clone!(
+        #[strong]
+        achievement_loader,
+        #[weak]
+        list_store,
+        #[strong]
+        sync_counts_state,
+        move || {
+            achievement_loader.cancel_sweep(&list_store);
+            sync_counts_state(false);
+        }
+    ));
+    let rescanning: Rc<dyn Fn() -> bool> = Rc::new(clone!(
+        #[strong]
+        achievement_loader,
+        move || achievement_loader.is_rescanning()
+    ));
     let profile = Rc::new(build_profile_view(
         identity.clone(),
         on_open_app,
         on_measure_all,
+        on_measure_apps,
+        on_rescan_all,
+        on_cancel_scan,
         counts_loading,
+        counts_progress,
+        rescanning,
     ));
     list_stack.add_named(&profile.widget, Some("profile"));
 
@@ -705,18 +1056,17 @@ pub fn create_main_ui(
             achievement_loader.cancel_backlog();
             counts_wanted_by_profile.set(false);
 
-            if sort_needs_counts(settings.string("app-sort").as_str())
-                && let Err(e) = settings.set_string("app-sort", "alphabetical")
-            {
-                eprintln!("[CLIENT] Error saving app-sort setting: {e:?}");
-            }
-            for key in COUNT_FILTER_KEYS {
-                if settings.boolean(key)
-                    && let Err(e) = settings.set_boolean(key, false)
-                {
-                    eprintln!("[CLIENT] Error saving {key} setting: {e:?}");
-                }
-            }
+            drop_counts_dependent_settings(&settings);
+        }
+    ));
+
+    let on_apps_retired: Rc<dyn Fn()> = Rc::new(clone!(
+        #[weak]
+        list_store,
+        #[strong]
+        idle_count,
+        move || {
+            sync_idle_from_orchestrator(&list_store, &idle_count);
         }
     ));
 
@@ -727,9 +1077,33 @@ pub fn create_main_ui(
         &list_custom_sorter,
         filter_state.clone(),
         sort_mode_cache.clone(),
+        collections.clone(),
         on_filters_changed.clone(),
+        on_apps_retired,
     );
 
+    achievement_loader.on_rescan_started(clone!(
+        #[strong]
+        profile,
+        #[weak]
+        list_store,
+        move || profile.refresh_library(&list_store)
+    ));
+    achievement_loader.on_sweep_finished(clone!(
+        #[strong]
+        settings,
+        #[strong]
+        profile,
+        #[weak]
+        list_store,
+        move |forced| {
+            if forced && counts_complete(&list_store) {
+                let now = gtk::glib::DateTime::now_utc().map_or(0, |now| now.to_unix());
+                let _ = settings.set_int64(crate::gui_frontend::gsettings::LAST_SCAN_KEY, now);
+            }
+            profile.refresh_library(&list_store);
+        }
+    ));
     achievement_loader.on_counts_applied(clone!(
         #[strong]
         sync_counts_state,
@@ -791,9 +1165,7 @@ pub fn create_main_ui(
             }
 
             let has_selection = !list_selection_model.selection().is_empty();
-            set_app_action_enabled(&application, "unlock_all_apps", has_selection);
-            set_app_action_enabled(&application, "lock_all_apps", has_selection);
-            set_app_action_enabled(&application, "export_selected_progress", has_selection);
+            set_selection_actions_enabled(&application, has_selection);
             set_context_popover_to_app_list_context(&menu_model, &application);
             list_stack.set_visible_child_name("list");
         }
@@ -1065,6 +1437,7 @@ pub fn create_main_ui(
 
                     let app_id = app.app_id();
                     app.set_is_idling(active);
+                    idle_pending(app_id, true);
                     apply_idle_cap_delta(&list_store, &idle_count, if active { 1 } else { -1 });
                     if filter_state.only_idling.get() {
                         list_custom_filter.changed(gtk::FilterChange::Different);
@@ -1073,23 +1446,25 @@ pub fn create_main_ui(
 
                     let handle = spawn_blocking(move || {
                         if active {
-                            LaunchApp { app_id }.request().map(|_| ())
+                            LaunchApp { app_id, idle: true }.request().map(|_| ())
                         } else {
                             StopApp { app_id }.request().map(|_| ())
                         }
                     });
 
                     MainContext::default().spawn_local(clone!(
-                        #[weak]
+                        #[strong]
                         list_store,
                         #[strong]
                         idle_count,
-                        #[weak]
+                        #[strong]
                         list_custom_filter,
                         #[strong]
                         filter_state,
                         async move {
-                            if let Ok(Err(e)) = handle.await {
+                            let result = handle.await;
+                            idle_pending(app_id, false);
+                            if let Ok(Err(e)) = result {
                                 eprintln!(
                                     "[CLIENT] {} app {app_id} failed: {e:?}",
                                     if active { "Launching" } else { "Stopping" }
@@ -1124,20 +1499,12 @@ pub fn create_main_ui(
 
                     if card.is_selected() {
                         list_selection_model.select_item(position, false);
-                        set_app_action_enabled(&application, "unlock_all_apps", true);
-                        set_app_action_enabled(&application, "lock_all_apps", true);
-                        set_app_action_enabled(&application, "export_selected_progress", true);
+                        set_selection_actions_enabled(&application, true);
                     } else {
                         list_selection_model.unselect_item(position);
                         let selection = list_selection_model.selection();
                         let has_selection = !selection.is_empty();
-                        set_app_action_enabled(&application, "unlock_all_apps", has_selection);
-                        set_app_action_enabled(&application, "lock_all_apps", has_selection);
-                        set_app_action_enabled(
-                            &application,
-                            "export_selected_progress",
-                            has_selection,
-                        );
+                        set_selection_actions_enabled(&application, has_selection);
                     }
                 }
             ));
@@ -1330,9 +1697,11 @@ pub fn create_main_ui(
         &list_of_apps_or_no_result,
         &app_list_no_result_label,
         &list_stack,
+        &list_spinner_label,
         &search_entry,
         idle_count.clone(),
         achievement_loader.clone(),
+        on_library_loaded.clone(),
     );
 
     let action_refresh_achievements_list = create_refresh_achievements_action(
@@ -1464,6 +1833,14 @@ pub fn create_main_ui(
         &action_import_progress,
     );
 
+    let action_clear_search = SimpleAction::new("clear-search", None);
+    action_clear_search.connect_activate(clone!(
+        #[weak]
+        search_entry,
+        move |_, _| search_entry.set_text("")
+    ));
+    application.add_action(&action_clear_search);
+
     let key_controller = gtk::EventControllerKey::new();
     key_controller.connect_key_pressed(clone!(
         #[weak]
@@ -1502,8 +1879,26 @@ pub fn create_main_ui(
                 }
                 if let Err(e) = crate::backend::orchestrator_client::spawn_orchestrator(chosen) {
                     eprintln!("[CLIENT] Failed to start orchestrator: {e}");
+                } else if let Err(e) = (SetStealthMode {
+                    on: !get_settings().boolean("appear-in-game"),
+                })
+                .request()
+                {
+                    eprintln!("[CLIENT] Could not set the in-game mode: {e}");
+                    let window = window.clone();
+                    glib::idle_add_local_once(move || {
+                        show_message_dialog(
+                            Some(window.upcast_ref()),
+                            &tr("Could not change the in-game setting"),
+                            &tr(
+                                "The change could not be applied. Restart SamRewritten and try again.",
+                            ),
+                        );
+                    });
                 }
                 app_stack.set_visible_child_name("loading");
+                // Already visible, so no notify, so the action below stays
+                // enabled -- the first load and the first probe both ride on it.
                 list_stack.set_visible_child_name("loading");
                 action_refresh_app_list.activate(None);
                 action_refresh_app_list.set_enabled(false);
@@ -1514,9 +1909,12 @@ pub fn create_main_ui(
                         sidebar,
                         #[strong]
                         profile,
+                        #[strong]
+                        prefill_counts,
                         move |id| {
                             sidebar.set_identity(id);
                             profile.refresh_identity();
+                            prefill_counts();
                         }
                     ),
                 );

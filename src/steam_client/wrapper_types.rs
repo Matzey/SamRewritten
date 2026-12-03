@@ -20,6 +20,8 @@ pub enum SteamClientError {
     PipeReleaseFailed,
     UserConnectionFailed,
     InterfaceCreationFailed(String),
+    MethodCallFailed(String),
+    MethodResultFailed(String, i32),
     AppNotFound,
     UnknownError,
 }
@@ -36,6 +38,12 @@ impl std::fmt::Display for SteamClientError {
             SteamClientError::InterfaceCreationFailed(name) => {
                 write!(f, "Failed to create steam interface: {}", name)
             }
+            SteamClientError::MethodCallFailed(detail) => {
+                write!(f, "Steam did not answer: {}", detail)
+            }
+            SteamClientError::MethodResultFailed(method, result) => {
+                write!(f, "{} failed with EResult {}", method, result)
+            }
             SteamClientError::AppNotFound => write!(f, "App not found"),
             SteamClientError::UnknownError => write!(f, "Unknown Steam error"),
         }
@@ -46,6 +54,7 @@ impl std::error::Error for SteamClientError {}
 
 #[allow(dead_code)]
 pub enum SteamCallbackId {
+    ApiCallCompleted = 703,
     UserStatsReceived = 1101,
     GlobalAchievementPercentagesReady = 1110,
     GlobalStatsReceived = 1112,

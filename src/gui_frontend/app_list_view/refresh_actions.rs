@@ -17,14 +17,15 @@ use super::PrefetchedProgress;
 use super::achievement_loader::AchievementLoader;
 use crate::gui_frontend::MainApplication;
 use crate::gui_frontend::application_actions::{
-    set_app_action_enabled, set_timed_unlock_actions_enabled,
+    set_app_action_enabled, set_selection_actions_enabled, set_timed_unlock_actions_enabled,
 };
 use crate::gui_frontend::gobjects::achievement::GAchievementObject;
+use crate::gui_frontend::gobjects::online_state::probe;
 use crate::gui_frontend::gobjects::stat::GStatObject;
 use crate::gui_frontend::gobjects::steam_app::GSteamAppObject;
 use crate::gui_frontend::i18n::tr;
 use crate::gui_frontend::request::{
-    AppProgress, GetAchievementsAndStats, GetRunningApps, GetSubscribedAppList, Request, ResetStats,
+    AppProgress, GetAchievementsAndStats, GetSubscribedAppList, Request, ResetStats,
 };
 use crate::gui_frontend::ui_components::set_achievement_languages;
 use crate::utils::action_journal::{self, Batch, Change, Op};
@@ -39,6 +40,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
+const SLOW_LOAD_HINT_DELAY_SECONDS: u32 = 5;
+
 #[allow(clippy::too_many_arguments)]
 pub fn create_refresh_app_list_action(
     application: &MainApplication,
@@ -48,12 +51,19 @@ pub fn create_refresh_app_list_action(
     list_of_apps_or_no_result: &Stack,
     app_list_no_result_label: &Label,
     list_stack: &Stack,
+    list_spinner_label: &Label,
     search_entry: &SearchEntry,
     idle_count: Rc<Cell<usize>>,
     achievement_loader: AchievementLoader,
+    on_library_loaded: Rc<dyn Fn()>,
 ) -> SimpleAction {
     let action_refresh_app_list = SimpleAction::new("refresh_app_list", None);
+    let load_generation = Rc::new(Cell::new(0u32));
     action_refresh_app_list.connect_activate(clone!(
+        #[weak]
+        list_spinner_label,
+        #[strong]
+        load_generation,
         #[strong]
         grid_view,
         #[strong]
@@ -74,10 +84,34 @@ pub fn create_refresh_app_list_action(
         idle_count,
         #[strong]
         achievement_loader,
+        #[strong]
+        on_library_loaded,
         move |_, _| {
             list_stack.set_visible_child_name("loading");
-            set_app_action_enabled(&application, "unlock_all_apps", false);
-            set_app_action_enabled(&application, "lock_all_apps", false);
+            list_spinner_label.set_text(&tr("Loading..."));
+            let generation = load_generation.get().wrapping_add(1);
+            load_generation.set(generation);
+            glib::timeout_add_seconds_local_once(
+                SLOW_LOAD_HINT_DELAY_SECONDS,
+                clone!(
+                    #[weak]
+                    list_spinner_label,
+                    #[weak]
+                    list_stack,
+                    #[strong]
+                    load_generation,
+                    move || {
+                        if load_generation.get() == generation
+                            && list_stack.visible_child_name().as_deref() == Some("loading")
+                        {
+                            list_spinner_label.set_text(&tr(
+                                "Downloading the app list, allow up to 5 minutes on a slow connection...",
+                            ));
+                        }
+                    }
+                ),
+            );
+            set_selection_actions_enabled(&application, false);
             search_entry.set_sensitive(false);
             let apps = spawn_blocking(move || {
                 GetSubscribedAppList {
@@ -86,6 +120,9 @@ pub fn create_refresh_app_list_action(
                 }
                 .request()
             });
+            // Not on the success branch: an empty or failed library is the
+            // likeliest offline outcome.
+            probe();
             MainContext::default().spawn_local(clone!(
                 #[weak]
                 grid_view,
@@ -105,6 +142,8 @@ pub fn create_refresh_app_list_action(
                 idle_count,
                 #[strong]
                 achievement_loader,
+                #[strong]
+                on_library_loaded,
                 async move {
                     match apps.await {
                         Ok(Ok(app_vec)) => {
@@ -129,33 +168,11 @@ pub fn create_refresh_app_list_action(
                                 list_scrolled_window.set_child(Some(&grid_view));
                                 list_stack.set_visible_child_name("list");
                                 app_list_no_result_label.set_text(tr("No results. Check for spelling mistakes or try typing an App Id.").as_str());
+                                on_library_loaded();
 
                                 // Sync idle state from the orchestrator: any app it's
                                 // currently holding open should show as idling in the UI.
-                                let running = spawn_blocking(|| GetRunningApps.request());
-                                MainContext::default().spawn_local(clone!(
-                                    #[weak]
-                                    list_store,
-                                    #[strong]
-                                    idle_count,
-                                    async move {
-                                        let Ok(Ok(running)) = running.await else {
-                                            return;
-                                        };
-                                        let running: std::collections::HashSet<u32> =
-                                            running.into_iter().collect();
-                                        let n = list_store.n_items();
-                                        for i in 0..n {
-                                            if let Some(item) = list_store.item(i)
-                                                && let Ok(app) = item.downcast::<GSteamAppObject>()
-                                                && running.contains(&app.app_id())
-                                            {
-                                                app.set_is_idling(true);
-                                            }
-                                        }
-                                        super::recompute_idle_cap(&list_store, &idle_count);
-                                    }
-                                ));
+                                super::sync_idle_from_orchestrator(&list_store, &idle_count);
                             }
                         },
                         Ok(Err(SamError::AppListRetrievalFailed)) => {
@@ -178,6 +195,36 @@ pub fn create_refresh_app_list_action(
         }
     ));
     action_refresh_app_list
+}
+
+pub fn create_rescan_counts_action(
+    list_store: &ListStore,
+    achievement_loader: &AchievementLoader,
+    counts_wanted_by_profile: &Rc<Cell<bool>>,
+    sync_counts_state: &Rc<dyn Fn(bool)>,
+) -> SimpleAction {
+    let action = SimpleAction::new("rescan_achievement_counts", None);
+    action.connect_activate(clone!(
+        #[weak]
+        list_store,
+        #[strong]
+        achievement_loader,
+        #[strong]
+        counts_wanted_by_profile,
+        #[strong]
+        sync_counts_state,
+        move |_, _| {
+            if achievement_loader.is_rescanning() {
+                return;
+            }
+            // Without this the sweep is cancelled as soon as nothing on screen
+            // needs counts, which is the usual case on the app list.
+            counts_wanted_by_profile.set(true);
+            achievement_loader.rescan_all(&list_store);
+            sync_counts_state(false);
+        }
+    ));
+    action
 }
 
 #[allow(clippy::too_many_arguments)]

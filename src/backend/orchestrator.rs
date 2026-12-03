@@ -13,16 +13,21 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
+use crate::backend::app_info;
 use crate::backend::app_lister::{AppLister, fetch_achievement_counts};
 use crate::backend::connected_steam::ConnectedSteam;
-use crate::backend::local_config::parse_localconfig;
+use crate::backend::friend_library;
+use crate::backend::local_config::{PlaytimeMap, parse_localconfig};
 use crate::backend::local_stats::{LocalIndex, read_schema_languages};
 use crate::backend::orchestrator_client::AppProgress;
 use crate::backend::progress_io::{MAX_CONCURRENT_APPS, run_command_on_apps_concurrent};
 use crate::backend::stat_definitions::{AchievementInfo, StatInfo};
+use crate::backend::stats_access::{
+    app_server_command, idle_app_server_command, set_stealth, stealth,
+};
+use crate::backend::steam_collections::{self, CollectionModel, LibraryFacts};
 use crate::backend::user_unlock_times;
 use crate::dev_println;
-use crate::utils::app_paths::get_executable_path;
 use crate::utils::bidir_child::BidirChild;
 use crate::utils::ipc_client::IpcClient;
 use crate::utils::ipc_types::{
@@ -33,10 +38,10 @@ use crate::utils::steam_locator::SteamLocator;
 use interprocess::unnamed_pipe::{Recver, Sender};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
-use std::process::Command;
 use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
 
 /// Forward `command` to the app server and return the framed response bytes
 /// (length prefix + JSON) suitable for proxying straight back to the parent.
@@ -54,12 +59,20 @@ fn send_raw(tx: &mut Sender, bytes: &[u8]) {
         .expect("[ORCHESTRATOR] Failed to send response");
 }
 
+struct AppChild {
+    ipc: IpcClient,
+    refcount: usize,
+    idling: bool,
+}
+
+type Children = HashMap<u32, AppChild>;
+
 pub fn orchestrator(parent_tx: &mut Sender, parent_rx: &mut Recver) -> u8 {
     // Lazy: only the app-list and achievement-count commands use the
     // orchestrator's own connection. Per-app commands go to child processes, so
     // a one-shot CLI call that forwards to a child pays for one handshake, not two.
     let mut connected_steam: Option<ConnectedSteam> = None;
-    let mut children_processes: HashMap<u32, (IpcClient, usize)> = HashMap::new();
+    let mut children_processes: Children = HashMap::new();
 
     loop {
         dev_println!("ORCH", "Main loop...");
@@ -68,9 +81,9 @@ pub fn orchestrator(parent_tx: &mut Sender, parent_rx: &mut Recver) -> u8 {
             Ok(m) => m,
             Err(e) => {
                 eprintln!("[ORCHESTRATOR] Parent pipe error: {e}. Shutting down");
-                for (_, (ipc, _)) in children_processes.iter_mut() {
-                    let _ = send_app_command(ipc, SteamCommand::Shutdown);
-                    let _ = ipc.wait();
+                for child in children_processes.values_mut() {
+                    let _ = send_app_command(&mut child.ipc, SteamCommand::Shutdown);
+                    let _ = child.ipc.wait();
                 }
                 return 1;
             }
@@ -109,6 +122,101 @@ fn ensure_connected(slot: &mut Option<ConnectedSteam>) -> Result<&mut ConnectedS
     Ok(slot.as_mut().unwrap())
 }
 
+/// Spent holding the orchestrator lock, so every other request waits on it.
+const FRIEND_LIBRARY_BUDGET: Duration = Duration::from_secs(5);
+const FRIEND_LIBRARY_FLOOR: Duration = Duration::from_millis(500);
+
+fn collections_for(connected_steam: &mut ConnectedSteam, library: &[u32]) -> Vec<CollectionModel> {
+    let Ok(steam_id) = connected_steam.user.get_steam_id() else {
+        return Vec::new();
+    };
+    let account_id = user_unlock_times::account_id(steam_id.m_steamid);
+    let Some(path) = SteamLocator::get_collections_path(account_id) else {
+        dev_println!("ORCH", "No collections file for account {account_id}");
+        return Vec::new();
+    };
+    let Ok(collections) = steam_collections::parse(&path) else {
+        return Vec::new();
+    };
+
+    let mut playtimes = PlaytimeMap::new();
+    let mut installed = HashSet::new();
+    let mut app_info = HashMap::new();
+    let mut have_playtimes = true;
+    let mut have_installed = true;
+    let mut have_app_info = true;
+    if collections.iter().any(|c| c.needs_playtimes()) {
+        match SteamLocator::get_collections_local_config_path(account_id)
+            .and_then(|p| parse_localconfig(&p).ok())
+        {
+            Some(loaded) => playtimes = loaded,
+            None => have_playtimes = false,
+        }
+    }
+    if collections.iter().any(|c| c.needs_installed()) {
+        match SteamLocator::get_library_folders_path(account_id)
+            .and_then(|p| steam_collections::installed_apps(&p))
+        {
+            Some(loaded) => installed = loaded,
+            None => have_installed = false,
+        }
+    }
+    if collections.iter().any(|c| c.needs_app_info()) {
+        let wanted: HashSet<u32> = library.iter().copied().collect();
+        match SteamLocator::get_app_info_path(account_id)
+            .and_then(|p| app_info::read(&p, &wanted).ok())
+        {
+            Some(loaded) => app_info = loaded,
+            None => have_app_info = false,
+        }
+    }
+
+    let mut friends_owned: HashMap<u32, HashSet<u32>> = HashMap::new();
+    let mut wanted_friends: Vec<u32> = collections.iter().flat_map(|c| c.friend_ids()).collect();
+    wanted_friends.sort_unstable();
+    wanted_friends.dedup();
+    let online = connected_steam.user.b_logged_on() != Ok(false);
+    let mut uncached: Vec<u32> = Vec::new();
+    for friend in wanted_friends {
+        match friend_library::cached_owned_games(friend) {
+            Some(owned) => {
+                friends_owned.insert(friend, owned);
+            }
+            None => uncached.push(friend),
+        }
+    }
+
+    if !uncached.is_empty() && online {
+        match connected_steam.unified_messages() {
+            Ok(unified) => {
+                let deadline = Instant::now() + FRIEND_LIBRARY_BUDGET;
+                for friend in uncached {
+                    if deadline.saturating_duration_since(Instant::now()) < FRIEND_LIBRARY_FLOOR {
+                        dev_println!("ORCH", "Out of time before reading friend {friend}");
+                        break;
+                    }
+                    if let Ok(owned) = friend_library::owned_games(&unified, friend, deadline) {
+                        friends_owned.insert(friend, owned);
+                    }
+                }
+            }
+            Err(e) => dev_println!("ORCH", "No unified messages interface: {e}"),
+        }
+    }
+
+    let facts = LibraryFacts {
+        playtimes: &playtimes,
+        app_info: &app_info,
+        installed: &installed,
+        have_app_info,
+        have_playtimes,
+        have_installed,
+        friends_owned: &friends_owned,
+        online,
+    };
+    steam_collections::resolve(collections, library, &facts)
+}
+
 /// Drop a stale connection if Steam was restarted, then `ensure_connected`. Used
 /// by the orchestrator's own (non-app-scoped) commands.
 fn orchestrator_connection(slot: &mut Option<ConnectedSteam>) -> Result<&mut ConnectedSteam, ()> {
@@ -119,24 +227,36 @@ fn orchestrator_connection(slot: &mut Option<ConnectedSteam>) -> Result<&mut Con
     ensure_connected(slot)
 }
 
-fn ensure_app_launched(
-    app_id: u32,
-    children_processes: &mut HashMap<u32, (IpcClient, usize)>,
-) -> Result<(), SamError> {
-    // If a process for this app is already alive, just bump the refcount.
-    if let Some((_, refcount)) = children_processes.get_mut(&app_id) {
-        *refcount += 1;
-        dev_println!("ORCH", "App {} refcount now {}", app_id, *refcount);
-        return Ok(());
-    }
+fn shutdown_all_children(children_processes: &mut Children) {
+    shutdown_children(children_processes, false);
+}
 
-    // Otherwise launch a new process with refcount = 1.
-    let current_exe = get_executable_path();
-    let child =
-        BidirChild::new(Command::new(current_exe).arg(format!("--app={app_id}"))).map_err(|e| {
-            eprintln!("[ORCHESTRATOR] Failed to spawn app server for {app_id}: {e}");
-            SamError::SocketCommunicationFailed
-        })?;
+fn shutdown_managed_children(children_processes: &mut Children) {
+    shutdown_children(children_processes, true);
+}
+
+fn shutdown_children(children_processes: &mut Children, keep_idling: bool) {
+    children_processes.retain(|app_id, child| {
+        if keep_idling && child.idling {
+            return true;
+        }
+        let _ = send_app_command(&mut child.ipc, SteamCommand::Shutdown);
+        dev_println!("ORCH", "Sent shutdown command to app {app_id}");
+        let _ = child.ipc.wait();
+        false
+    });
+}
+
+fn spawn_app_child(app_id: u32, idle: bool) -> Result<IpcClient, SamError> {
+    let mut command = if idle {
+        idle_app_server_command(app_id)
+    } else {
+        app_server_command(app_id)
+    };
+    let child = BidirChild::new(&mut command).map_err(|e| {
+        eprintln!("[ORCHESTRATOR] Failed to spawn app server for {app_id}: {e}");
+        SamError::SocketCommunicationFailed
+    })?;
 
     // Probe the child to verify it actually connected to Steam. The app
     // server's connect attempt happens before its main loop runs, so a Status
@@ -144,10 +264,7 @@ fn ensure_app_launched(
     // user-entered AppId they don't own).
     let mut ipc = IpcClient::new(child);
     match ipc.request_response::<bool, _>(&SteamCommand::Status) {
-        Ok(true) => {
-            children_processes.insert(app_id, (ipc, 1));
-            Ok(())
-        }
+        Ok(true) => Ok(ipc),
         Ok(false) | Err(_) => {
             dev_println!(
                 "ORCH",
@@ -158,6 +275,48 @@ fn ensure_app_launched(
             Err(SamError::SteamConnectionFailed)
         }
     }
+}
+
+fn ensure_app_launched(
+    app_id: u32,
+    children_processes: &mut Children,
+    idle: bool,
+) -> Result<(), SamError> {
+    if let Some(child) = children_processes.get_mut(&app_id) {
+        if !idle || child.idling || !stealth() {
+            child.refcount += 1;
+            child.idling |= idle;
+            dev_println!("ORCH", "App {} refcount now {}", app_id, child.refcount);
+            return Ok(());
+        }
+
+        dev_println!("ORCH", "Respawning app {app_id} in-game for idling");
+        let ipc = spawn_app_child(app_id, true)?;
+        let mut old = children_processes.remove(&app_id).unwrap();
+        let _ = send_app_command(&mut old.ipc, SteamCommand::Shutdown);
+        let _ = old.ipc.wait();
+
+        children_processes.insert(
+            app_id,
+            AppChild {
+                ipc,
+                refcount: old.refcount + 1,
+                idling: true,
+            },
+        );
+        return Ok(());
+    }
+
+    let ipc = spawn_app_child(app_id, idle)?;
+    children_processes.insert(
+        app_id,
+        AppChild {
+            ipc,
+            refcount: 1,
+            idling: idle,
+        },
+    );
+    Ok(())
 }
 
 /// Fetch a running child's achievements and stats in a single back-to-back
@@ -189,11 +348,11 @@ fn forward_to_child(
     app_id: u32,
     command: SteamCommand,
     tx: &mut Sender,
-    children_processes: &mut HashMap<u32, (IpcClient, usize)>,
+    children_processes: &mut Children,
     op_name: &str,
 ) {
-    if let Some((ipc, _)) = children_processes.get_mut(&app_id) {
-        match send_app_command(ipc, command) {
+    if let Some(child) = children_processes.get_mut(&app_id) {
+        match send_app_command(&mut child.ipc, command) {
             Ok(response) => send_raw(tx, &response),
             Err(_) => {
                 dev_println!("ORCH", "Failed to {op_name} for app {app_id}");
@@ -233,10 +392,25 @@ where
     send(tx, &ProgressMsg::Done(SteamResponse::Success(results)));
 }
 
+#[cfg(debug_assertions)]
+fn debug_counts_delay() {
+    let Ok(raw) = std::env::var("ACHIEVEMENTS_COUNT_DELAY") else {
+        return;
+    };
+    match raw.parse::<f64>() {
+        Ok(seconds) if seconds > 0.0 => {
+            dev_println!("ORCH", "Delaying counts batch by {seconds}s");
+            std::thread::sleep(std::time::Duration::from_secs_f64(seconds));
+        }
+        Ok(_) => {}
+        Err(e) => dev_println!("ORCH", "Ignoring ACHIEVEMENTS_COUNT_DELAY={raw}: {e}"),
+    }
+}
+
 fn process_command(
     command: SteamCommand,
     tx: &mut Sender,
-    children_processes: &mut HashMap<u32, (IpcClient, usize)>,
+    children_processes: &mut Children,
     connected_steam: &mut Option<ConnectedSteam>,
 ) -> bool {
     /// One-shot: spawn an ephemeral app server, send `command`, then shut it
@@ -244,9 +418,7 @@ fn process_command(
     /// envelope) back to `tx`. Used for commands the user can issue against
     /// apps that aren't currently being held open (unlock-all, reset-stats).
     fn run_ephemeral(tx: &mut Sender, app_id: u32, command: SteamCommand, op_name: &str) {
-        let current_exe = get_executable_path();
-        let child = match BidirChild::new(Command::new(current_exe).arg(format!("--app={app_id}")))
-        {
+        let child = match BidirChild::new(&mut app_server_command(app_id)) {
             Ok(c) => c,
             Err(e) => {
                 eprintln!("[ORCHESTRATOR] Failed to spawn app server for {op_name} {app_id}: {e}");
@@ -380,8 +552,8 @@ fn process_command(
             };
         }
 
-        SteamCommand::LaunchApp(app_id) => {
-            dev_println!("ORCH", "LaunchApp {}", app_id);
+        SteamCommand::LaunchApp(app_id, idle) => {
+            dev_println!("ORCH", "LaunchApp {} (idle={idle})", app_id);
 
             #[cfg(debug_assertions)]
             if app_id == 0 {
@@ -389,7 +561,7 @@ fn process_command(
                 return true;
             }
 
-            match ensure_app_launched(app_id, children_processes) {
+            match ensure_app_launched(app_id, children_processes, idle) {
                 Ok(()) => send(tx, &SteamResponse::Success(true)),
                 Err(e) => send(tx, &SteamResponse::<bool>::Error(e)),
             }
@@ -415,14 +587,14 @@ fn process_command(
                 return true;
             }
 
-            if launch && let Err(e) = ensure_app_launched(app_id, children_processes) {
+            if launch && let Err(e) = ensure_app_launched(app_id, children_processes, false) {
                 send(tx, &SteamResponse::<AppProgress>::Error(e));
                 return true;
             }
 
             // One orchestrator command holds the channel for both fetches, so no
             // other command can wedge in between them.
-            let Some((ipc, _)) = children_processes.get_mut(&app_id) else {
+            let Some(child) = children_processes.get_mut(&app_id) else {
                 send(
                     tx,
                     &SteamResponse::<AppProgress>::Error(SamError::AppMismatchError),
@@ -430,7 +602,7 @@ fn process_command(
                 return true;
             };
 
-            match fetch_child_progress(ipc, app_id, &language) {
+            match fetch_child_progress(&mut child.ipc, app_id, &language) {
                 Ok(progress) => send(tx, &SteamResponse::Success(progress)),
                 Err(_) => send_raw(tx, &SOCKET_ERROR_RESPONSE),
             }
@@ -443,28 +615,28 @@ fn process_command(
                 return true;
             }
 
-            let Some((_, refcount)) = children_processes.get_mut(&app_id) else {
-                eprintln!("[ORCHESTRATOR] App {} is not running", app_id);
-                send(tx, &SteamResponse::<()>::Error(SamError::UnknownError));
+            // A mode change retires children behind the frontend's back.
+            let Some(child) = children_processes.get_mut(&app_id) else {
+                dev_println!("ORCH", "App {app_id} is not running");
+                send(tx, &SteamResponse::Success(true));
                 return true;
             };
 
-            *refcount -= 1;
-            if *refcount > 0 {
+            child.refcount -= 1;
+            if child.refcount > 0 {
                 dev_println!(
                     "ORCH",
                     "App {} still wanted, refcount now {}",
                     app_id,
-                    *refcount
+                    child.refcount
                 );
                 send(tx, &SteamResponse::Success(true));
                 return true;
             }
 
             // Refcount hit zero — actually shut the process down.
-            let mut ipc_opt = children_processes.remove(&app_id).map(|(b, _)| b);
-            let ipc = ipc_opt.as_mut().unwrap();
-            let response = match send_app_command(ipc, SteamCommand::Shutdown) {
+            let mut child = children_processes.remove(&app_id).unwrap();
+            let response = match send_app_command(&mut child.ipc, SteamCommand::Shutdown) {
                 Ok(response) => response,
                 Err(_) => {
                     dev_println!("ORCH", "Error sending shutdown command to app {app_id}");
@@ -473,34 +645,32 @@ fn process_command(
                 }
             };
 
-            ipc.wait()
-                .expect("[ORCHESTRATOR] Failed to wait child process");
+            if let Err(e) = child.ipc.wait() {
+                eprintln!("[ORCHESTRATOR] Failed to wait on app {app_id}: {e}");
+            }
 
             send_raw(tx, &response);
+        }
+
+        SteamCommand::SetStealthMode(on) => {
+            dev_println!("ORCH", "SetStealthMode({on})");
+            if stealth() != on {
+                shutdown_managed_children(children_processes);
+                set_stealth(on);
+            }
+            send(tx, &SteamResponse::Success(true));
         }
 
         SteamCommand::StopApps => {
             dev_println!("ORCH", "StopApps");
 
-            for (app_id, (ipc, _)) in children_processes.iter_mut() {
-                let _ = send_app_command(ipc, SteamCommand::Shutdown);
-                dev_println!("ORCH", "Sent shutdown command to app {app_id}");
-                ipc.wait()
-                    .expect("[ORCHESTRATOR] Failed to wait child process");
-            }
-
-            children_processes.clear();
+            shutdown_all_children(children_processes);
 
             send(tx, &SteamResponse::Success(true));
         }
 
         SteamCommand::Shutdown => {
-            for (app_id, (ipc, _)) in children_processes.iter_mut() {
-                let _ = send_app_command(ipc, SteamCommand::Shutdown);
-                dev_println!("ORCH", "Sent shutdown command to app {app_id}");
-                ipc.wait()
-                    .expect("[ORCHESTRATOR] Failed to wait child process");
-            }
+            shutdown_all_children(children_processes);
 
             send(tx, &SteamResponse::Success(true));
             return false;
@@ -511,7 +681,11 @@ fn process_command(
         }
 
         SteamCommand::GetRunningApps => {
-            let running: Vec<u32> = children_processes.keys().copied().collect();
+            let running: Vec<u32> = children_processes
+                .iter()
+                .filter(|(_, child)| child.idling)
+                .map(|(app_id, _)| *app_id)
+                .collect();
             send(tx, &SteamResponse::Success(running));
         }
 
@@ -613,6 +787,15 @@ fn process_command(
             send(tx, &SteamResponse::from(friends));
         }
 
+        SteamCommand::GetSteamOnline => {
+            // Offline is Steam running without a connection, not Steam absent.
+            let online = match orchestrator_connection(connected_steam) {
+                Ok(cs) => cs.user.b_logged_on() != Ok(false),
+                Err(()) => true,
+            };
+            send(tx, &SteamResponse::from(Ok::<bool, SamError>(online)));
+        }
+
         SteamCommand::GetCurrentUser => {
             let steam_id: Result<u64, SamError> = match orchestrator_connection(connected_steam) {
                 Ok(cs) => cs.user.get_steam_id().map(|id| id.m_steamid).map_err(|e| {
@@ -622,6 +805,14 @@ fn process_command(
                 Err(()) => Err(SamError::SteamConnectionFailed),
             };
             send(tx, &SteamResponse::from(steam_id));
+        }
+
+        SteamCommand::GetCollections(library) => {
+            let collections = match orchestrator_connection(connected_steam) {
+                Ok(cs) => collections_for(cs, &library),
+                Err(()) => Vec::new(),
+            };
+            send(tx, &SteamResponse::Success(collections));
         }
 
         SteamCommand::GetUserAvatar(steam_id64) => {
@@ -704,7 +895,7 @@ fn process_command(
             }
         }
 
-        SteamCommand::GetAchievementCounts(app_ids) => {
+        SteamCommand::GetAchievementCounts(app_ids, force) => {
             let connected_steam = match ensure_connected(connected_steam) {
                 Ok(cs) => cs,
                 Err(()) => {
@@ -716,28 +907,32 @@ fn process_command(
                 }
             };
 
-            // Local-disk fast path; IPC fallback for misses.
-            let local_index = connected_steam
+            let account = connected_steam
                 .user
                 .get_steam_id()
                 .ok()
-                .map(|sid| user_unlock_times::account_id(sid.m_steamid))
-                .and_then(LocalIndex::build);
+                .map(|sid| user_unlock_times::account_id(sid.m_steamid));
+            let local_index = (!force)
+                .then(|| account.and_then(LocalIndex::build))
+                .flatten();
 
             let mut counts: Vec<(u32, u32, u32)> = Vec::with_capacity(app_ids.len());
             let mut remaining: Vec<u32> = Vec::new();
-            if let Some(index) = &local_index {
-                for &app_id in &app_ids {
-                    match index.try_read(app_id) {
-                        Some((total, unlocked)) => counts.push((app_id, total, unlocked)),
-                        None => remaining.push(app_id),
+            match local_index.as_ref() {
+                Some(index) => {
+                    for &app_id in &app_ids {
+                        match index.try_read(app_id) {
+                            Some((total, unlocked)) => counts.push((app_id, total, unlocked)),
+                            None => remaining.push(app_id),
+                        }
                     }
                 }
-            } else {
-                remaining = app_ids.clone();
+                None => remaining = app_ids.clone(),
             }
 
             if !remaining.is_empty() {
+                #[cfg(debug_assertions)]
+                debug_counts_delay();
                 let stats_map = match connected_steam.client_user_stats_map() {
                     Ok(m) => m,
                     Err(e) => {
@@ -750,6 +945,31 @@ fn process_command(
                     }
                 };
                 counts.extend(fetch_achievement_counts(&stats_map, &remaining));
+
+                // Steam reports an app it could not answer for as zero, and
+                // drops one whose schema never loaded; the files cover both.
+                if force {
+                    let answered: HashSet<u32> = counts.iter().map(|(id, _, _)| *id).collect();
+                    let has_gaps = counts.iter().any(|&(_, total, _)| total == 0)
+                        || remaining.iter().any(|id| !answered.contains(id));
+                    let index = has_gaps
+                        .then(|| account.and_then(LocalIndex::build))
+                        .flatten();
+                    if let Some(index) = index {
+                        for (app_id, total, unlocked) in counts.iter_mut().filter(|c| c.1 == 0) {
+                            if let Some(local) = index.try_read(*app_id) {
+                                dev_println!("ORCH", "app {app_id} unanswered; using local files");
+                                (*total, *unlocked) = local;
+                            }
+                        }
+                        for &app_id in remaining.iter().filter(|id| !answered.contains(id)) {
+                            if let Some((total, unlocked)) = index.try_read(app_id) {
+                                dev_println!("ORCH", "app {app_id} unanswered; using local files");
+                                counts.push((app_id, total, unlocked));
+                            }
+                        }
+                    }
+                }
             }
 
             send(tx, &SteamResponse::Success(counts));

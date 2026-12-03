@@ -100,7 +100,9 @@ pub enum SteamCommand {
     /// is true, each returned `AppModel` will have `achievement_count` and
     /// `unlocked_achievement_count` populated for apps whose schema is cached locally.
     GetSubscribedAppList(bool, bool),
-    LaunchApp(u32),
+    SetStealthMode(bool),
+    /// `(app_id, idle)`. An idling child appears in-game whatever stealth says.
+    LaunchApp(u32, bool),
     StopApp(u32),
     StopApps,
     GetRunningApps,
@@ -124,7 +126,7 @@ pub enum SteamCommand {
     ImportApps(Vec<AppExport>),
     UnlockAllApps(Vec<u32>),
     ResetApps(Vec<u32>, bool),
-    GetAchievementCounts(Vec<u32>),
+    GetAchievementCounts(Vec<u32>, bool),
     /// Fetch `app_id`'s achievements and stats in a single round-trip, so an
     /// unrelated batch command can't interleave between the two fetches on the
     /// serial channel. When `launch` is true the app is launched (or its
@@ -142,6 +144,7 @@ pub enum SteamCommand {
     /// The signed-in user's SteamID64, read from `ISteamUser`. Served by the
     /// orchestrator from its own connection — not app-scoped.
     GetCurrentUser,
+    GetSteamOnline,
     /// Fetch a user's avatar natively from Steam as raw RGBA, for SteamIDs that
     /// lack a cached CDN url (e.g. a pasted custom one). Global friends interface.
     GetUserAvatar(u64),
@@ -150,6 +153,7 @@ pub enum SteamCommand {
     /// `(app_id, steam_id64)`. Counts a user's achieved vs total achievements for
     /// `app_id` — the picker's per-row hint. App-scoped like `GetFriendUnlockTimes`.
     GetFriendAchievementCount(u32, u64),
+    GetCollections(Vec<u32>),
 }
 
 #[derive(Serialize, Deserialize, Debug)]

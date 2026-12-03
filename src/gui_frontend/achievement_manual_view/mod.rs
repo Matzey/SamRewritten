@@ -30,7 +30,8 @@ use crate::gui_frontend::gsettings::get_settings;
 use crate::gui_frontend::i18n::tr;
 use crate::gui_frontend::unlock_queue::{UnlockQueue, resolve_target_count};
 use crate::gui_frontend::unlock_scheduler::{
-    SPACING_EVEN, SPACING_RANDOM, compute_unlock_times_ms, run_timed_unlock, unlock_all_immediately,
+    AchievementModelUpdates, SPACING_EVEN, SPACING_RANDOM, compute_unlock_times_ms,
+    run_timed_unlock, unlock_all_immediately,
 };
 use crate::utils::action_journal::Op;
 use crate::utils::format::format_achievement_progress;
@@ -111,6 +112,8 @@ pub fn create_achievements_manual_view(
     app_id: &Rc<Cell<Option<u32>>>,
     app_unlocked_achievements_count: &Rc<Cell<usize>>,
     filtered_model: &NoSelection,
+    model_updates: &AchievementModelUpdates,
+    filtered_empty_state: &impl IsA<gtk::Widget>,
     raw_model: &ListStore,
     timed_raw_model: &ListStore,
     achievement_views_stack: &Stack,
@@ -118,6 +121,7 @@ pub fn create_achievements_manual_view(
     application: &MainApplication,
 ) -> (Frame, Arc<AtomicBool>) {
     let settings = get_settings();
+    let model_updates = model_updates.clone();
 
     let mode_state = Rc::new(GUnlockModeState::default());
     let initial_mode = settings.string("unlock-mode").to_string();
@@ -337,6 +341,8 @@ pub fn create_achievements_manual_view(
         cancelled_task,
         #[strong]
         timed_raw_model,
+        #[strong]
+        model_updates,
         #[weak]
         application,
         #[weak(rename_to = raw_model)]
@@ -386,6 +392,8 @@ pub fn create_achievements_manual_view(
                 timed_raw_model,
                 #[strong]
                 cancelled_task,
+                #[strong]
+                model_updates,
                 async move {
                     run_timed_unlock(
                         app_id_val,
@@ -394,6 +402,7 @@ pub fn create_achievements_manual_view(
                         times_ms,
                         timed_raw_model,
                         cancelled_task,
+                        model_updates,
                     )
                     .await;
                 }
@@ -413,6 +422,7 @@ pub fn create_achievements_manual_view(
         raw_model,
         timed_raw_model,
         &cancelled_task,
+        &model_updates,
         achievement_views_stack,
         application,
     );
@@ -430,6 +440,7 @@ pub fn create_achievements_manual_view(
         &header.queue_label,
         &cancelled_task,
         &update_autofill,
+        &model_updates,
     );
 
     let app_achievements_list_view = ListView::builder()
@@ -441,10 +452,27 @@ pub fn create_achievements_manual_view(
         .child(&app_achievements_list_view)
         .vexpand(true)
         .build();
+    let list_stack = Stack::builder().vexpand(true).build();
+    list_stack.add_named(&app_achievements_scrolled_window, Some("list"));
+    list_stack.add_named(filtered_empty_state, Some("empty"));
+    let show_list_or_empty = clone!(
+        #[weak]
+        list_stack,
+        move |model: &NoSelection| {
+            let name = if model.n_items() == 0 {
+                "empty"
+            } else {
+                "list"
+            };
+            list_stack.set_visible_child_name(name);
+        }
+    );
+    show_list_or_empty(filtered_model);
+    filtered_model.connect_items_changed(move |model, _, _, _| show_list_or_empty(model));
 
     let vbox = Box::new(Orientation::Vertical, 5);
     vbox.append(&header.container);
-    vbox.append(&app_achievements_scrolled_window);
+    vbox.append(&list_stack);
 
     let frame = Frame::builder()
         .margin_end(15)

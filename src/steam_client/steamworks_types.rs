@@ -16,7 +16,7 @@
 #![allow(clippy::upper_case_acronyms, clippy::enum_variant_names)]
 
 use crate::steam_client::steam_client_vtable::ISteamClient;
-use std::os::raw::{c_char, c_int, c_uint};
+use std::os::raw::{c_char, c_int, c_void};
 
 pub type AppId_t = u32;
 pub type DepotId_t = u32;
@@ -28,6 +28,8 @@ pub type CreateInterfaceFn = unsafe extern "C" fn(*const c_char, *mut c_int) -> 
 pub type SteamGetCallbackFn =
     unsafe extern "C" fn(HSteamPipe, *mut SteamCallbackMessage, *mut c_int) -> bool;
 pub type SteamFreeLastCallbackFn = unsafe extern "C" fn(HSteamPipe) -> bool;
+pub type SteamGetAPICallResultFn =
+    unsafe extern "C" fn(HSteamPipe, SteamAPICall_t, *mut c_void, c_int, c_int, *mut bool) -> bool;
 
 #[allow(non_upper_case_globals)]
 const k_cchStatNameMax: usize = 128;
@@ -211,7 +213,12 @@ pub enum EResult {
     k_EResultOfflineAppCacheInvalid = 130,
 }
 
-#[repr(C)]
+// Steam packs its callback structs to 4 bytes on Linux and macOS but to 8 on
+// Windows (`VALVE_CALLBACK_PACK_SMALL` against `_LARGE`).
+
+// Not a callback, but the SDK still packs it like one.
+#[cfg_attr(windows, repr(C, packed(8)))]
+#[cfg_attr(not(windows), repr(C, packed(4)))]
 pub struct LeaderboardEntry_t {
     pub m_steamIDUser: CSteamID,
     pub m_nGlobalRank: c_int,
@@ -220,21 +227,24 @@ pub struct LeaderboardEntry_t {
     pub m_hUGC: UGCHandle_t,
 }
 
-#[repr(C)]
-#[derive(Debug)]
+// Raw: an `EResult` Valve added since would not be a valid enum.
+#[cfg_attr(windows, repr(C, packed(8)))]
+#[cfg_attr(not(windows), repr(C, packed(4)))]
 pub struct UserStatsReceived_t {
     pub m_nGameID: u64,
-    pub m_eResult: EResult,
+    pub m_eResult: i32,
     pub m_steamIDUser: CSteamID,
 }
 
-#[repr(C)]
+#[cfg_attr(windows, repr(C, packed(8)))]
+#[cfg_attr(not(windows), repr(C, packed(4)))]
 pub struct UserStatsStored_t {
     pub m_nGameID: u64,
     pub m_eResult: EResult,
 }
 
-#[repr(C)]
+#[cfg_attr(windows, repr(C, packed(8)))]
+#[cfg_attr(not(windows), repr(C, packed(4)))]
 pub struct UserAchievementStored_t {
     pub m_nGameID: u64,
     pub m_bGroupAchievement: bool,
@@ -243,20 +253,23 @@ pub struct UserAchievementStored_t {
     pub m_nMaxProgress: u32,
 }
 
-#[repr(C)]
+#[cfg_attr(windows, repr(C, packed(8)))]
+#[cfg_attr(not(windows), repr(C, packed(4)))]
 pub struct LeaderboardFindResult_t {
     pub m_hSteamLeaderboard: SteamLeaderboard_t,
     pub m_bLeaderboardFound: u8,
 }
 
-#[repr(C)]
+#[cfg_attr(windows, repr(C, packed(8)))]
+#[cfg_attr(not(windows), repr(C, packed(4)))]
 pub struct LeaderboardScoresDownloaded_t {
     pub m_hSteamLeaderboard: SteamLeaderboard_t,
     pub m_hSteamLeaderboardEntries: SteamLeaderboardEntries_t,
     pub m_cEntryCount: c_int,
 }
 
-#[repr(C)]
+#[cfg_attr(windows, repr(C, packed(8)))]
+#[cfg_attr(not(windows), repr(C, packed(4)))]
 pub struct LeaderboardScoreUploaded_t {
     pub m_bSuccess: u8,
     pub m_hSteamLeaderboard: SteamLeaderboard_t,
@@ -266,18 +279,21 @@ pub struct LeaderboardScoreUploaded_t {
     pub m_nGlobalRankPrevious: c_int,
 }
 
-#[repr(C)]
+#[cfg_attr(windows, repr(C, packed(8)))]
+#[cfg_attr(not(windows), repr(C, packed(4)))]
 pub struct NumberOfCurrentPlayers_t {
     pub m_bSuccess: u8,
     pub m_cPlayers: c_int,
 }
 
-#[repr(C)]
+#[cfg_attr(windows, repr(C, packed(8)))]
+#[cfg_attr(not(windows), repr(C, packed(4)))]
 pub struct UserStatsUnloaded_t {
     pub m_steamIDUser: CSteamID,
 }
 
-#[repr(C)]
+#[cfg_attr(windows, repr(C, packed(8)))]
+#[cfg_attr(not(windows), repr(C, packed(4)))]
 pub struct UserAchievementIconFetched_t {
     pub m_nGameID: u64,
     pub m_rgchAchievementName: [c_char; k_cchStatNameMax],
@@ -285,21 +301,30 @@ pub struct UserAchievementIconFetched_t {
     pub m_nIconHandle: c_int,
 }
 
-#[repr(C)]
-#[derive(Debug)]
-pub struct GlobalAchievementPercentagesReady_t {
-    pub m_nGameID: u64,
-    pub m_eResult: EResult,
+#[cfg_attr(windows, repr(C, packed(8)))]
+#[cfg_attr(not(windows), repr(C, packed(4)))]
+pub struct SteamAPICallCompleted_t {
+    pub m_hAsyncCall: SteamAPICall_t,
+    pub m_iCallback: c_int,
+    pub m_cubParam: u32,
 }
 
-#[repr(C)]
+#[cfg_attr(windows, repr(C, packed(8)))]
+#[cfg_attr(not(windows), repr(C, packed(4)))]
+pub struct GlobalAchievementPercentagesReady_t {
+    pub m_nGameID: u64,
+    pub m_eResult: i32,
+}
+
+#[cfg_attr(windows, repr(C, packed(8)))]
+#[cfg_attr(not(windows), repr(C, packed(4)))]
 pub struct LeaderboardUGCSet_t {
     pub m_eResult: EResult,
     pub m_hSteamLeaderboard: SteamLeaderboard_t,
 }
 
-#[repr(C)]
-#[derive(Debug)]
+#[cfg_attr(windows, repr(C, packed(8)))]
+#[cfg_attr(not(windows), repr(C, packed(4)))]
 pub struct GlobalStatsReceived_t {
     pub m_nGameID: u64,
     pub m_eResult: EResult,
@@ -404,29 +429,12 @@ pub enum ECheckFileSignature {
     NoSignaturesFoundForThisFile = 4,
 }
 
+// Packs appID:24, type:8, modID:32 into one u64. Must stay exactly 8 bytes: it is
+// passed by value and embedded in `FriendGameInfo_t`.
 #[repr(C)]
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub enum EGameIDType {
-    App = 0,
-    GameMod = 1,
-    Shortcut = 2,
-    P2P = 3,
-}
-
-#[repr(C)]
-#[derive(Copy, Clone)]
-pub union CGameID {
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+pub struct CGameID {
     m_ulGameID: u64,
-    m_gameID: GameID_t,
-}
-
-#[repr(C)]
-#[derive(Copy, Clone, Debug)]
-pub struct GameID_t {
-    pub m_nAppID: c_uint,
-    pub m_nType: EGameIDType,
-    #[cfg(not(target_endian = "big"))]
-    pub m_nModID: u32,
 }
 
 #[repr(C)]

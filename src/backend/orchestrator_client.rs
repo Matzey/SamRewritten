@@ -21,6 +21,7 @@
 
 use crate::backend::app_lister::AppModel;
 use crate::backend::stat_definitions::{AchievementInfo, StatInfo};
+use crate::backend::steam_collections::CollectionModel;
 use crate::backend::user_unlock_times::{AchievementUnlock, AvatarImage, Friend};
 use crate::dev_println;
 #[cfg(feature = "gui")]
@@ -176,7 +177,9 @@ request!(GetSubscribedAppList { include_playtime: bool, with_achievement_counts:
     -> Vec<AppModel>
     => SteamCommand::GetSubscribedAppList(include_playtime, with_achievement_counts));
 
-request!(LaunchApp { app_id: u32 } -> bool => SteamCommand::LaunchApp(app_id));
+request!(SetStealthMode { on: bool } -> bool => SteamCommand::SetStealthMode(on));
+
+request!(LaunchApp { app_id: u32, idle: bool } -> bool => SteamCommand::LaunchApp(app_id, idle));
 request!(StopApp { app_id: u32 } -> bool => SteamCommand::StopApp(app_id));
 
 request!(SetAchievement { app_id: u32, achievement_id: String, unlocked: bool, store: bool }
@@ -196,8 +199,8 @@ request!(SetFloatStat { app_id: u32, stat_id: String, value: f32 } -> bool
 request!(ResetStats { app_id: u32, achievements_too: bool } -> bool
     => SteamCommand::ResetStats(app_id, achievements_too));
 
-request!(GetAchievementCounts { app_ids: Vec<u32> } -> Vec<(u32, u32, u32)>
-    => SteamCommand::GetAchievementCounts(app_ids));
+request!(GetAchievementCounts { app_ids: Vec<u32>, force: bool } -> Vec<(u32, u32, u32)>
+    => SteamCommand::GetAchievementCounts(app_ids, force));
 
 request!(GetAchievementsAndStats { app_id: u32, launch: bool, language: String } -> AppProgress
     => SteamCommand::GetAchievementsAndStats(app_id, launch, language));
@@ -210,7 +213,12 @@ request!(GetFriendAchievementCount { app_id: u32, steam_id64: u64 } -> (u32, u32
 
 request!(GetFriends -> Vec<Friend> => SteamCommand::GetFriends);
 
+request!(GetCollections { library: Vec<u32> } -> Vec<CollectionModel>
+    => SteamCommand::GetCollections(library));
+
 request!(GetCurrentUser -> u64 => SteamCommand::GetCurrentUser);
+
+request!(GetSteamOnline -> bool => SteamCommand::GetSteamOnline);
 
 request!(GetUserAvatar { steam_id64: u64 } -> Option<AvatarImage>
     => SteamCommand::GetUserAvatar(steam_id64));

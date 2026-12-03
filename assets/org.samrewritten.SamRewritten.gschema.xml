@@ -73,10 +73,34 @@
             <description>Whether to disable card hover animations in the app list.</description>
         </key>
 
+        <key name="appear-in-game" type="b">
+            <default>true</default>
+            <summary>Appear In-Game While Managing</summary>
+            <description>When enabled, managing an app connects to Steam as that app, so friends see you playing it. When disabled, SamRewritten drives Steam's client interface instead and no game is shown on your profile.</description>
+        </key>
+
         <key name="unlock-mode" type="s">
             <default>'autocommit'</default>
             <summary>Achievement Unlock Mode</summary>
             <description>How the achievement view commits toggles. Valid values are 'autocommit' (each switch commits immediately), 'deferred' (toggles build an ordered queue that the user fires later), and 'copytiming' (replay a friend's unlock cadence).</description>
+        </key>
+
+        <key name="achievement-order" type="s">
+            <default>'global-percentage'</default>
+            <summary>Achievement Order</summary>
+            <description>How achievements are sorted. Valid values are 'steam-default', 'alphabetical', 'global-percentage', and 'unlock-date'.</description>
+        </key>
+
+        <key name="achievement-state" type="s">
+            <default>'all'</default>
+            <summary>Achievement State Filter</summary>
+            <description>Which achievements are shown. Valid values are 'all', 'locked', and 'unlocked'.</description>
+        </key>
+
+        <key name="stat-order" type="s">
+            <default>'steam-default'</default>
+            <summary>Stat Order</summary>
+            <description>How stats are sorted. Valid values are 'steam-default' and 'alphabetical'.</description>
         </key>
 
         <key name="copy-timing-max-gap-minutes" type="i">
@@ -127,10 +151,28 @@
             <description>How deferred unlocks are spread over the duration. Valid values are 'even' (equally spaced) and 'random' (first and last pinned to even positions, middle jittered).</description>
         </key>
 
+        <key name="last-counts-scan" type="x">
+            <default>0</default>
+            <summary>Last Full Achievement Scan</summary>
+            <description>Unix time of the last completed scan that asked Steam for every game's achievement counts, ignoring the local cache. Zero means no such scan has finished yet.</description>
+        </key>
+
         <key name="action-journal-enabled" type="b">
             <default>false</default>
             <summary>Keep A History Of Changes</summary>
             <description>Whether every change SamRewritten makes is recorded to a local history file, so it can be reviewed and undone. Turning this off stops recording; anything already recorded is kept.</description>
+        </key>
+
+        <key name="filter-collection" type="s">
+            <default>''</default>
+            <summary>Steam Collection To Show</summary>
+            <description>Id of the Steam library collection the games list is limited to, as Steam stores it: 'favorite' for your favourites, 'from-tag-' followed by a tag name for one Steam made from a tag, or 'uc-' followed by random characters for one you created. An empty string shows every game.</description>
+        </key>
+
+        <key name="filter-hide-steam-hidden" type="b">
+            <default>false</default>
+            <summary>Hide Games Hidden In Steam</summary>
+            <description>Whether games you placed in Steam's own Hidden collection are left out of the games list.</description>
         </key>
     </schema>
 </schemalist>
